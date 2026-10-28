@@ -65,16 +65,8 @@ function floorsOf(pack) {
   return (pack?.legs ?? []).filter((leg) => leg.kind === "kalshi").map((leg) => leg.floorStrike);
 }
 
-function sliderBounds(rows, board) {
-  const floors = rows.flatMap((row) => floorsOf(row.package)).filter((n) => n > 0);
-  const minFloor = floors.length ? Math.min(...floors) : board.btc;
-  const maxFloor = floors.length ? Math.max(...floors) : board.btc;
-  const min = Math.min(board.btc * 0.5, minFloor * 0.85);
-  const max = Math.max(board.btc * 1.35, maxFloor * 1.15);
-  return {
-    min: Math.max(1000, Math.floor(min / 1000) * 1000),
-    max: Math.ceil(max / 1000) * 1000,
-  };
+function sliderBounds() {
+  return { min: 60000, max: 100000 };
 }
 
 function pnlAt(btc, pack, board) {
