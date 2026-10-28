@@ -10,7 +10,7 @@ const state = {
   loading: false,
 };
 
-const ORDER = ["range", "rally", "drop", "balanced"];
+const ORDER = ["range", "rally", "drop", "hedgeup", "hedgedown", "smallwin"];
 
 const $ = (id) => document.getElementById(id);
 

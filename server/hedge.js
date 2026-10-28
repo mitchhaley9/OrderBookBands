@@ -1,6 +1,6 @@
-// Balanced sizes the option and the opposite Kalshi contract so the two worst
-// spots lose about the same. That usually leaves a flat Bitcoin finish near
-// that loss. The other strategies instead pay when price stays near today.
+// The range trades buy YES below today and NO above today. Both pay inside the
+// band, and only one pays outside it. A wide band is a small win when Friday
+// stays inside, and a larger loss if Bitcoin leaves.
 
 function cents(value) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -88,80 +88,6 @@ function sizeShort(legs) {
   return legs.some((leg) => leg.kind === "kalshi" && leg.size != null && leg.size + 1e-9 < leg.contracts);
 }
 
-function evaluateBalanced(spec) {
-  const gap = spec.right === "call" ? spec.mapped - spec.strike : spec.strike - spec.mapped;
-  if (!(gap > 0) || !(spec.ask > 0) || !tradable(spec.kalshiAsk)) return null;
-
-  const intrinsic = 100 * gap;
-  const counts = [...new Set([Math.floor(intrinsic), Math.ceil(intrinsic)])].filter((n) => n >= 1);
-  if (!counts.length) return null;
-
-  const optionDebit = 100 * spec.ask;
-  let best = null;
-  for (const contracts of counts) {
-    const fee = kalshiFee(contracts, spec.kalshiAsk, spec.feeMultiplier);
-    const kalshiDebit = contracts * spec.kalshiAsk;
-    const totalDebit = cents(optionDebit + kalshiDebit + fee);
-    const pnlWorthless = contracts * (1 - spec.kalshiAsk) - fee - optionDebit;
-    const pnlJustBeyond = intrinsic - optionDebit - kalshiDebit - fee;
-    const worstCase = Math.min(pnlWorthless, pnlJustBeyond);
-    const legs = [
-      optionLeg({
-        right: spec.right,
-        strike: spec.strike,
-        ask: spec.ask,
-        bid: spec.bid,
-        expiration: spec.expiration,
-      }),
-      kalshiLeg({
-        side: spec.kalshiSide,
-        market: spec.market,
-        ask: spec.kalshiAsk,
-        contracts,
-      }),
-    ];
-    const spotPnl = cents(settle(spec.spot, legs, spec.btcPerShare, totalDebit));
-    const pack = {
-      legs,
-      illiquid: !(spec.bid > 0),
-      sizeShort: sizeShort(legs),
-      fee,
-      totalDebit,
-      worstCase: cents(worstCase),
-      spotPnl,
-      covered: worstCase >= -0.005,
-      summary: `1× ${spec.strike} ${spec.right} + ${contracts} ${spec.kalshiSide.toUpperCase()}`,
-      story: spec.right === "call"
-        ? "Each extra $1 GBTC finishes above the mapped price adds $100. A flat finish is near the worst case, because the NO payout is spent covering the call."
-        : "Each extra $1 GBTC finishes below the mapped price adds $100. A flat finish is near the worst case, because the YES payout is spent covering the put.",
-      metrics: [
-        { label: "If price is unchanged", value: spotPnl },
-        { label: "Worst case", value: cents(worstCase) },
-        { label: spec.right === "call" ? "Call expires worthless" : "Put expires worthless", value: cents(pnlWorthless) },
-        { label: spec.right === "call" ? "Just above the Kalshi line" : "At the Kalshi line", value: cents(pnlJustBeyond) },
-        { label: "All-in debit", value: totalDebit },
-        { label: "Taker fee", value: fee },
-      ],
-    };
-    if (
-      !best ||
-      pack.worstCase > best.worstCase + 0.001 ||
-      (Math.abs(pack.worstCase - best.worstCase) <= 0.001 && pack.totalDebit < best.totalDebit)
-    ) {
-      best = pack;
-    }
-  }
-  return best;
-}
-
-function preferWorst(current, next) {
-  if (!next) return current;
-  if (!current) return next;
-  if (next.worstCase > current.worstCase + 0.001) return next;
-  if (current.worstCase > next.worstCase + 0.001) return current;
-  return next.totalDebit < current.totalDebit ? next : current;
-}
-
 function marketRow(market, btcPerShare, trade, alternate, sortWorst) {
   return {
     id: market.ticker,
@@ -179,67 +105,117 @@ function marketRow(market, btcPerShare, trade, alternate, sortWorst) {
   };
 }
 
-function buildBalanced({ markets, options, spot, btcPerShare, expiration, feeMultiplier }) {
-  const rows = markets.map((market) => {
-    const mapped = market.floorStrike * btcPerShare;
-    const packs = [];
-    for (const option of options) {
-      packs.push(evaluateBalanced({
-        right: "call",
-        strike: option.strike,
-        bid: option.callBid,
-        ask: option.callAsk,
-        mapped,
-        kalshiSide: "no",
-        kalshiAsk: market.noAsk,
-        market,
-        spot,
-        btcPerShare,
-        expiration,
-        feeMultiplier,
-      }));
-      packs.push(evaluateBalanced({
-        right: "put",
-        strike: option.strike,
-        bid: option.putBid,
-        ask: option.putAsk,
-        mapped,
-        kalshiSide: "yes",
-        kalshiAsk: market.yesAsk,
-        market,
-        spot,
-        btcPerShare,
-        expiration,
-        feeMultiplier,
-      }));
-    }
-    const found = packs.filter(Boolean);
-    const executable = found.filter((pack) => !pack.illiquid).reduce(preferWorst, null);
-    const illiquid = found.filter((pack) => pack.illiquid).reduce(preferWorst, null);
-    const trade = executable || illiquid;
-    const alternate = executable && illiquid && illiquid.worstCase > executable.worstCase + 0.01 ? illiquid : null;
-    const sortWorst = Math.max(trade?.worstCase ?? -Infinity, alternate?.worstCase ?? -Infinity);
-    return marketRow(market, btcPerShare, trade, alternate, Number.isFinite(sortWorst) ? sortWorst : null);
-  });
-
-  rows.sort((a, b) => {
-    if (a.sortWorst == null && b.sortWorst == null) return a.floorStrike - b.floorStrike;
-    if (a.sortWorst == null) return 1;
-    if (b.sortWorst == null) return -1;
-    return b.sortWorst - a.sortWorst || a.floorStrike - b.floorStrike;
-  });
-
-  const recommendation = recommend(rows, (pack) => pack.worstCase, (pack) => !pack.illiquid);
+function bandQuote(low, high, contracts, feeMultiplier) {
+  const unit = low.yesAsk + high.noAsk;
+  const fee = cents(kalshiFee(contracts, low.yesAsk, feeMultiplier) + kalshiFee(contracts, high.noAsk, feeMultiplier));
+  const totalDebit = cents(contracts * unit + fee);
   return {
-    id: "balanced",
-    name: "Smallest loss",
-    blurb: "Caps the worst two spots. A flat Friday is near that loss, not a profit.",
-    stayLabel: "If unchanged",
-    layout: "market",
-    rows,
-    recommendedId: recommendation.id,
-    recommendedIlliquid: recommendation.illiquid,
-    preview: preview(rows, recommendation.id, "worst"),
+    fee,
+    totalDebit,
+    inside: cents(2 * contracts - totalDebit),
+    outside: cents(contracts - totalDebit),
+  };
+}
+
+function limitContracts(low, high, want) {
+  let contracts = want;
+  if (low.yesAskSize != null && low.yesAskSize >= 1) contracts = Math.min(contracts, Math.floor(low.yesAskSize));
+  if (high.yesBidSize != null && high.yesBidSize >= 1) contracts = Math.min(contracts, Math.floor(high.yesBidSize));
+  return contracts;
+}
+
+function makeBandRow(low, high, spot, contracts, feeMultiplier, story) {
+  const quote = bandQuote(low, high, contracts, feeMultiplier);
+  const lowName = low.label.replace(" or above", "");
+  const highName = high.label.replace(" or above", "");
+  const width = high.floorStrike - low.floorStrike;
+  const legs = [
+    kalshiLeg({ side: "yes", market: low, ask: low.yesAsk, contracts }),
+    kalshiLeg({ side: "no", market: high, ask: high.noAsk, contracts }),
+  ];
+  return {
+    id: `${low.ticker}|${high.ticker}`,
+    label: `${lowName} to ${highName}`,
+    sublabel: `$${dollars(width)} wide`,
+    width,
+    cushion: Math.min(spot - low.floorStrike, high.floorStrike - spot),
+    package: {
+      legs,
+      illiquid: false,
+      sizeShort: sizeShort(legs),
+      fee: quote.fee,
+      totalDebit: quote.totalDebit,
+      worstCase: quote.outside,
+      spotPnl: quote.inside,
+      covered: quote.outside >= -0.005,
+      summary: `${contracts} YES ${lowName} + ${contracts} NO ${highName}`,
+      story,
+      metrics: [
+        { label: "If it stays inside", value: quote.inside },
+        { label: "If it leaves the band", value: quote.outside },
+        { label: "Band width", value: width, whole: true },
+        { label: "All-in debit", value: quote.totalDebit },
+        { label: "Taker fee", value: quote.fee },
+      ],
+    },
+  };
+}
+
+function buildSmallWin({ markets, spot, feeMultiplier }) {
+  const usable = markets.filter((market) => tradable(market.yesAsk) && tradable(market.noAsk));
+  const pairs = [];
+  for (const low of usable) {
+    for (const high of usable) {
+      if (!(low.floorStrike < spot && high.floorStrike > spot)) continue;
+      const one = bandQuote(low, high, 1, feeMultiplier);
+      if (one.inside <= 0.02) continue;
+      pairs.push({ low, high, one });
+    }
+  }
+
+  let cushion = 0;
+  for (const pct of [0.06, 0.05, 0.04, 0.03, 0.025, 0.02]) {
+    const distance = spot * pct;
+    if (pairs.some((pair) => spot - pair.low.floorStrike >= distance && pair.high.floorStrike - spot >= distance)) {
+      cushion = distance;
+      break;
+    }
+  }
+
+  const smallWinStory = "You win a few dollars if Friday’s print stays inside this wide band. That is the likely case, not a lock. If Bitcoin leaves the band, the loss is larger than the win. The count is capped so that loss stays near $100.";
+  const rows = [];
+  for (const pair of pairs) {
+    const down = spot - pair.low.floorStrike;
+    const up = pair.high.floorStrike - spot;
+    if (cushion > 0 && (down < spot * 0.02 || up < spot * 0.02)) continue;
+    const byWin = Math.ceil(10 / pair.one.inside);
+    const byLoss = pair.one.outside >= 0 ? byWin : Math.floor(100 / Math.max(0.01, -pair.one.outside));
+    const contracts = limitContracts(pair.low, pair.high, Math.max(1, Math.min(200, byWin, byLoss)));
+    if (contracts < 1) continue;
+    const row = makeBandRow(pair.low, pair.high, spot, contracts, feeMultiplier, smallWinStory);
+    if (row.package.spotPnl < 1) continue;
+    rows.push(row);
+  }
+
+  rows.sort((a, b) => b.cushion - a.cushion || b.package.spotPnl - a.package.spotPnl);
+  const locked = rows.filter((row) => row.package.covered);
+  const roomy = rows.filter((row) => row.cushion + 1 >= cushion);
+  const recommended = locked[0] || roomy[0] || rows[0] || null;
+  const kept = rows.slice(0, 20);
+  if (recommended && !kept.some((row) => row.id === recommended.id)) kept.unshift(recommended);
+
+  return {
+    id: "smallwin",
+    name: "Small win",
+    blurb: "Widest band that still pays a few dollars if Friday stays inside. Leaving it loses more. Likely, not locked.",
+    stayLabel: "If it stays inside",
+    layout: "band",
+    rows: kept,
+    recommendedId: recommended?.id ?? null,
+    recommendedIlliquid: false,
+    preview: recommended
+      ? `${moneyText(recommended.package.spotPnl)} inside ${recommended.sublabel}`
+      : "No small win",
   };
 }
 
@@ -366,7 +342,6 @@ function buildCarry(direction, input) {
       const spotPnl = cents(settle(spot, legs, btcPerShare, totalDebit));
       if (spotPnl <= 0) continue;
       const worstCase = worstSample(legs, btcPerShare, totalDebit, spot);
-      const line = market.label.replace(" or above", "");
       packs.push({
         market,
         pack: {
@@ -389,7 +364,6 @@ function buildCarry(direction, input) {
             { label: "Taker fee", value: fee },
           ],
         },
-        line,
       });
     }
   }
@@ -436,6 +410,129 @@ function preferCarry(current, next) {
   return next.worstCase > current.worstCase ? next : current;
 }
 
+function buildHedge(direction, input) {
+  const { markets, options, spot, btcPerShare, expiration, feeMultiplier } = input;
+  const up = direction === "up";
+  const packs = [];
+
+  for (const market of markets) {
+    const mapped = market.floorStrike * btcPerShare;
+    const side = up ? "yes" : "no";
+    const ask = up ? market.yesAsk : market.noAsk;
+    const betHolds = up ? market.floorStrike < spot : market.floorStrike > spot;
+    if (!betHolds || !tradable(ask)) continue;
+    const breakPrice = up ? market.floorStrike : market.floorStrike + 0.5;
+
+    for (const option of options) {
+      const right = up ? "put" : "call";
+      const optionAsk = up ? option.putAsk : option.callAsk;
+      const optionBid = up ? option.putBid : option.callBid;
+      const protects = up ? option.strike > mapped : option.strike < mapped;
+      if (!(optionAsk > 0) || !protects) continue;
+
+      const gap = up ? option.strike - mapped : mapped - option.strike;
+      const cover = 100 * gap;
+      const optionDebit = 100 * optionAsk;
+      if (cover <= optionDebit) continue;
+
+      const intrinsicNow = up
+        ? 100 * Math.max(option.strike - spot * btcPerShare, 0)
+        : 100 * Math.max(spot * btcPerShare - option.strike, 0);
+      let contracts = Math.max(1, Math.round(cover - intrinsicNow));
+      const quotedSize = side === "yes" ? market.yesAskSize : market.yesBidSize;
+      if (quotedSize != null && quotedSize >= 1) contracts = Math.min(contracts, Math.floor(quotedSize));
+      contracts = Math.min(1500, contracts);
+      if (contracts < 1) continue;
+
+      const counts = [...new Set([contracts, Math.max(1, contracts - 1), contracts + 1])];
+      let best = null;
+      for (const count of counts) {
+        if (quotedSize != null && count > quotedSize) continue;
+        const fee = kalshiFee(count, ask, feeMultiplier);
+        const totalDebit = cents(optionDebit + count * ask + fee);
+        const legs = [
+          optionLeg({ right, strike: option.strike, ask: optionAsk, bid: optionBid, expiration }),
+          kalshiLeg({ side, market, ask, contracts: count }),
+        ];
+        const held = cents(settle(spot, legs, btcPerShare, totalDebit));
+        const broke = cents(settle(breakPrice, legs, btcPerShare, totalDebit));
+        const worstCase = Math.min(held, broke);
+        const pack = {
+          legs,
+          illiquid: !(optionBid > 0),
+          sizeShort: sizeShort(legs),
+          fee,
+          totalDebit,
+          worstCase: cents(worstCase),
+          spotPnl: held,
+          covered: held > 0 && broke >= -0.5,
+          summary: `1× ${option.strike} ${right} protects ${count} ${side.toUpperCase()}`,
+          story: up
+            ? "The YES is the bet that Bitcoin stays above the line. The put is the protection: its strike is above the mapped price of that line, so the put is already in the money if the bet loses. The count is set so that protection covers the YES cost there, while a finish at today’s price still clears the put premium."
+            : "The NO is the bet that Bitcoin stays below the line. The call is the protection: its strike is below the mapped price of that line, so the call is already in the money if the bet loses. The count is set so that protection covers the NO cost there, while a finish at today’s price still clears the call premium.",
+          metrics: [
+            { label: "If the bet holds", value: held },
+            { label: "If the line breaks", value: broke },
+            { label: "All-in debit", value: totalDebit },
+            { label: "Taker fee", value: fee },
+          ],
+        };
+        if (!best || pack.worstCase > best.worstCase + 0.01 || (Math.abs(pack.worstCase - best.worstCase) <= 0.01 && pack.spotPnl > best.spotPnl)) {
+          best = pack;
+        }
+      }
+      if (!best) continue;
+      packs.push({ market, pack: best });
+    }
+  }
+
+  const rowsByMarket = new Map();
+  for (const item of packs) {
+    const current = rowsByMarket.get(item.market.ticker);
+    if (!current || hedgeBetter(item.pack, current.pack)) rowsByMarket.set(item.market.ticker, item);
+  }
+
+  const rows = [...rowsByMarket.values()].map((item) => marketRow(
+    item.market,
+    btcPerShare,
+    item.pack,
+    null,
+    item.pack.worstCase,
+  ));
+  rows.sort((a, b) => {
+    if (a.package.covered !== b.package.covered) return a.package.covered ? -1 : 1;
+    return b.package.worstCase - a.package.worstCase || b.package.spotPnl - a.package.spotPnl;
+  });
+  const kept = rows.slice(0, 25);
+  const recommendation = recommend(kept, (pack) => pack.worstCase, (pack) => !pack.illiquid && pack.covered);
+  const fallback = recommendation.id ? recommendation : recommend(kept, (pack) => pack.worstCase, (pack) => !pack.illiquid);
+
+  return {
+    id: up ? "hedgeup" : "hedgedown",
+    name: up ? "Hedged up" : "Hedged down",
+    blurb: up
+      ? "Bet YES that Bitcoin stays above a line. A put pays if that bet loses."
+      : "Bet NO that Bitcoin stays below a line. A call pays if that bet loses.",
+    stayLabel: "If the bet holds",
+    layout: "market",
+    rows: kept,
+    recommendedId: fallback.id,
+    recommendedIlliquid: fallback.illiquid,
+    preview: fallback.id
+      ? `${moneyText(kept.find((row) => row.id === fallback.id)?.package.spotPnl ?? 0)} if the bet holds`
+      : "No hedge",
+  };
+}
+
+function hedgeBetter(next, current) {
+  if (!current) return true;
+  if (next.illiquid !== current.illiquid) return !next.illiquid;
+  if (next.covered !== current.covered) return next.covered;
+  if (next.worstCase > current.worstCase + 0.01) return true;
+  if (current.worstCase > next.worstCase + 0.01) return false;
+  return next.spotPnl > current.spotPnl;
+}
+
 function recommend(rows, score, ok) {
   let best = null;
   let id = null;
@@ -470,7 +567,9 @@ export function buildStrategies(input) {
     buildRange(input),
     buildCarry("rally", input),
     buildCarry("drop", input),
-    buildBalanced(input),
+    buildHedge("up", input),
+    buildHedge("down", input),
+    buildSmallWin(input),
   ];
   return Object.fromEntries(strategies.map((strategy) => [strategy.id, strategy]));
 }
