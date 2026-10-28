@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bitcoin / GBTC hedge</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="top">
+        <div>
+          <p class="eyebrow">Kalshi Friday Bitcoin × GBTC options</p>
+          <h1 id="title">Bitcoin / GBTC hedge</h1>
+          <p class="subhead" id="subtitle">Loading Friday markets…</p>
+        </div>
+        <div class="top-actions">
+          <div class="countdown">
+            <b id="countdown">—</b>
+            <span>to 5:00pm ET settlement</span>
+          </div>
+          <button id="refresh" type="button">Refresh</button>
+        </div>
+      </header>
+
+      <section class="stats" id="stats"></section>
+      <p class="risks">
+        The floor assumes GBTC stays at today’s ratio to Bitcoin. Equity options stop at 4:00pm ET.
+        Kalshi uses the 60-second CF Benchmarks BRTI average into 5:00pm ET. Both legs are priced at the ask,
+        and the Kalshi cost includes the taker fee. A flat worst case is still not a locked profit.
+      </p>
+      <div id="banner"></div>
+      <div class="strategies" id="strategies"></div>
+      <div class="events" id="events"></div>
+
+      <div class="split">
+        <section class="card" id="ticket"></section>
+        <section class="card" id="lab">
+          <div class="lab-head">
+            <div>
+              <p class="label">Profit and loss</p>
+              <p class="pnl" id="pnl">—</p>
+            </div>
+            <div>
+              <p class="label">Implied GBTC</p>
+              <p class="mono" id="implied">—</p>
+            </div>
+          </div>
+          <p class="label slider-label">Friday Bitcoin price</p>
+          <div class="slider-row">
+            <input id="btc-slider" type="range" aria-label="Hypothetical Friday Bitcoin settlement price" />
+            <input id="btc-number" type="number" aria-label="Bitcoin settlement price" />
+          </div>
+          <div class="breakdown" id="breakdown"></div>
+          <svg id="chart" viewBox="0 0 720 280" role="img" aria-label="Payoff chart"></svg>
+          <p class="chart-note">
+            The line breaks at the Kalshi settlement. Option value is intrinsic only. GBTC is Bitcoin times the share ratio from this refresh.
+          </p>
+        </section>
+      </div>
+
+      <section class="card ladder">
+        <p class="kicker">Friday ladder</p>
+        <div id="ladder"></div>
+      </section>
+      <p class="status" id="status"></p>
+    </main>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

@@ -1,0 +1,562 @@
+const state = {
+  board: null,
+  strategy: "range",
+  eventTicker: "",
+  selected: null,
+  useAlternate: false,
+  sliderValue: null,
+  sliderTouched: false,
+  bounds: null,
+  loading: false,
+};
+
+const ORDER = ["range", "rally", "drop", "balanced"];
+
+const $ = (id) => document.getElementById(id);
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
+
+function money(value, digits = 2) {
+  if (value == null || Number.isNaN(value)) return "—";
+  const abs = Math.abs(value).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+  return value < 0 ? `−$${abs}` : `$${abs}`;
+}
+
+function px(value) {
+  if (value == null) return "—";
+  return `$${Number(value).toFixed(2)}`;
+}
+
+function contracts(value) {
+  if (value == null) return "—";
+  return Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 });
+}
+
+function cls(value) {
+  return value > 0.005 ? "pos" : value < -0.005 ? "neg" : "";
+}
+
+function view() {
+  return state.board?.strategies?.[state.strategy] ?? null;
+}
+
+function activePackage(row) {
+  if (!row) return null;
+  if (state.useAlternate && row.alternate) return row.alternate;
+  return row.package;
+}
+
+function selectedRow() {
+  return view()?.rows.find((row) => row.id === state.selected) ?? null;
+}
+
+function floorsOf(pack) {
+  return (pack?.legs ?? []).filter((leg) => leg.kind === "kalshi").map((leg) => leg.floorStrike);
+}
+
+function sliderBounds(rows, board) {
+  const floors = rows.flatMap((row) => floorsOf(row.package)).filter((n) => n > 0);
+  const minFloor = floors.length ? Math.min(...floors) : board.btc;
+  const maxFloor = floors.length ? Math.max(...floors) : board.btc;
+  const min = Math.min(board.btc * 0.5, minFloor * 0.85);
+  const max = Math.max(board.btc * 1.35, maxFloor * 1.15);
+  return {
+    min: Math.max(1000, Math.floor(min / 1000) * 1000),
+    max: Math.ceil(max / 1000) * 1000,
+  };
+}
+
+function pnlAt(btc, pack, board) {
+  const gbtc = btc * board.btcPerShare;
+  let optionValue = 0;
+  let kalshiPayout = 0;
+  const parts = [];
+  for (const leg of pack.legs) {
+    if (leg.kind === "option") {
+      const unit = leg.right === "call" ? Math.max(gbtc - leg.strike, 0) : Math.max(leg.strike - gbtc, 0);
+      optionValue += 100 * (leg.contracts || 1) * unit;
+    } else {
+      const wins = leg.side === "no" ? btc <= leg.floorStrike : btc > leg.floorStrike;
+      const pay = wins ? leg.contracts : 0;
+      kalshiPayout += pay;
+      parts.push({ side: leg.side.toUpperCase(), pay, wins });
+    }
+  }
+  return { gbtc, optionValue, kalshiPayout, parts, pnl: optionValue + kalshiPayout - pack.totalDebit };
+}
+
+function countdown(iso) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return "Settling";
+  const minutes = Math.floor(ms / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  return days > 0 ? `${days}d ${hours}h` : `${hours}h ${mins}m`;
+}
+
+function showBanner(message, isError) {
+  const banner = $("banner");
+  if (!message) {
+    banner.innerHTML = "";
+    return;
+  }
+  banner.innerHTML = `<p class="banner${isError ? " error" : ""}">${esc(message)}</p>`;
+}
+
+function renderStats() {
+  const board = state.board;
+  $("stats").innerHTML = `
+    <div class="stat"><span>Bitcoin · ${esc(board.btcSource)}</span><strong>${money(board.btc, 0)}</strong></div>
+    <div class="stat"><span>GBTC</span><strong>${money(board.gbtc)}</strong></div>
+    <div class="stat"><span>1 share</span><strong>${board.btcPerShare.toFixed(6)} BTC</strong></div>
+    <div class="stat"><span>Options</span><strong>${esc(board.expirationLabel)}</strong></div>
+  `;
+}
+
+function renderStrategies() {
+  const host = $("strategies");
+  host.innerHTML = ORDER.map((id) => {
+    const item = state.board.strategies[id];
+    if (!item) return "";
+    return `
+      <button type="button" data-strategy="${esc(id)}" aria-pressed="${id === state.strategy}">
+        <strong>${esc(item.name)}</strong>
+        <span>${esc(item.blurb)}</span>
+        <em class="${cls(item.rows.find((row) => row.id === item.recommendedId)?.package?.spotPnl)}">${esc(item.preview)}</em>
+      </button>
+    `;
+  }).join("");
+  host.querySelectorAll("button").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.strategy = button.dataset.strategy;
+      state.useAlternate = false;
+      state.bounds = null;
+      const next = view();
+      state.selected = next?.recommendedId || next?.rows[0]?.id || null;
+      renderStrategies();
+      renderTicket();
+      renderLadder();
+      updateScenario();
+    });
+  });
+}
+
+function renderEvents() {
+  const { events, event } = state.board;
+  const host = $("events");
+  if (!events || events.length < 2) {
+    host.innerHTML = "";
+    return;
+  }
+  host.innerHTML = events.map((item) => `
+    <button type="button" data-event="${esc(item.ticker)}" aria-pressed="${item.ticker === event.ticker}">
+      ${esc(item.subtitle || item.title)}
+    </button>
+  `).join("");
+  host.querySelectorAll("button").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.eventTicker = button.dataset.event;
+      state.selected = null;
+      state.useAlternate = false;
+      state.bounds = null;
+      load();
+    });
+  });
+}
+
+function orderLines(pack) {
+  const expiry = state.board.expirationLabel;
+  return pack.legs.map((leg) => {
+    if (leg.kind === "option") {
+      return `
+        <div class="order">
+          <b>Buy 1</b>
+          <div>
+            <div>GBTC ${esc(expiry)} ${money(leg.strike)} ${esc(leg.right)}</div>
+            <small class="mono">${esc(leg.symbol)}</small>
+          </div>
+          <div class="px">${px(leg.ask)}</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="order">
+        <b>Buy ${contracts(leg.contracts)}</b>
+        <div>
+          <div>Kalshi ${esc(leg.side.toUpperCase())} · ${esc(leg.label)}</div>
+          <small>${leg.size != null && leg.size < leg.contracts ? `Top of book shows ${contracts(leg.size)}` : "Ask size covers this order"}</small>
+        </div>
+        <div class="px">${px(leg.ask)}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderTicket() {
+  const current = view();
+  const row = selectedRow();
+  const pack = activePackage(row);
+  const ticket = $("ticket");
+  if (!current) return;
+  if (state.board.optionsError && current.id !== "range" && !pack) {
+    ticket.innerHTML = `<p class="kicker">${esc(current.name)}</p><p class="empty">${esc(state.board.optionsError)}</p>`;
+    return;
+  }
+  if (!pack) {
+    ticket.innerHTML = `<p class="kicker">${esc(current.name)}</p><p class="empty">No quote in this strategy is profitable on these books.</p>`;
+    return;
+  }
+
+  const recommended = row.id === current.recommendedId && !state.useAlternate && !pack.illiquid;
+  let warning = "";
+  if (pack.illiquid) {
+    warning = `<p class="banner">This option has an ask and no bid, so it is not an executable recommendation.</p>`;
+  } else if (current.recommendedIlliquid && recommended) {
+    warning = `<p class="banner">No two-sided quote is available. This ticket uses an ask with no bid.</p>`;
+  }
+  if (pack.sizeShort) {
+    warning += `<p class="banner">The Kalshi book is thinner than this order.</p>`;
+  }
+
+  const metrics = pack.metrics.map((metric) => `
+    <div>
+      <span>${esc(metric.label)}</span>
+      <strong class="${metric.whole ? "" : cls(metric.value)}">${metric.whole ? money(metric.value, 0) : money(metric.value)}</strong>
+    </div>
+  `).join("");
+
+  const alt = !state.useAlternate && row.alternate
+    ? `<div class="alt">A no-bid quote prints ${money(row.alternate.worstCase)} in the worst case, closer than the quote with a bid.
+        <div><button class="linkish" id="use-alt" type="button">Price that quote</button></div>
+      </div>`
+    : state.useAlternate
+      ? `<div class="alt"><button class="linkish" id="use-main" type="button">Back to the two-sided quote</button></div>`
+      : "";
+
+  ticket.innerHTML = `
+    <p class="kicker">${recommended ? esc(current.name) : "Selected trade"}</p>
+    ${warning}
+    <div class="orders">${orderLines(pack)}</div>
+    <div class="metrics">${metrics}</div>
+    <p class="symbol">${esc(pack.story)}</p>
+    ${alt}
+  `;
+
+  $("use-alt")?.addEventListener("click", () => {
+    state.useAlternate = true;
+    renderTicket();
+    renderLadder();
+    updateScenario();
+  });
+  $("use-main")?.addEventListener("click", () => {
+    state.useAlternate = false;
+    renderTicket();
+    renderLadder();
+    updateScenario();
+  });
+}
+
+function renderLadder() {
+  const current = view();
+  const host = $("ladder");
+  if (!current?.rows.length) {
+    host.innerHTML = `<p class="empty">Nothing in this strategy clears the quotes.</p>`;
+    return;
+  }
+
+  const body = current.rows.map((row) => {
+    const pack = row.package;
+    const selected = row.id === state.selected ? "selected" : "";
+    const recommended = row.id === current.recommendedId ? "recommended" : "";
+    const badges = [];
+    if (pack?.covered) badges.push(`<span class="pill good">Covered</span>`);
+    if (pack?.illiquid) badges.push(`<span class="pill thin">No bid</span>`);
+    if (pack?.sizeShort) badges.push(`<span class="pill bad">Thin book</span>`);
+    if (recommended && !pack?.illiquid) badges.push(`<span class="pill good">Recommended</span>`);
+    const stay = pack ? money(pack.spotPnl) : "—";
+    const worst = pack ? money(pack.worstCase) : "—";
+    if (current.layout === "band") {
+      return `
+        <tr class="${selected} ${recommended}" data-id="${esc(row.id)}" tabindex="0">
+          <td>
+            <div class="market-name">${esc(row.label)}</div>
+            <div class="muted">${esc(row.sublabel)}</div>
+            ${badges.join(" ")}
+          </td>
+          <td class="num ${pack ? cls(pack.spotPnl) : ""}">${stay}</td>
+          <td class="num ${pack ? cls(pack.worstCase) : ""}">${worst}</td>
+          <td class="num">${pack ? money(pack.totalDebit) : "—"}</td>
+        </tr>
+      `;
+    }
+    const trade = pack
+      ? pack.legs.map((leg) => leg.kind === "option"
+        ? `1× ${money(leg.strike)} ${leg.right}`
+        : `${contracts(leg.contracts)} ${leg.side.toUpperCase()}`).join(" + ")
+      : "No trade";
+    return `
+      <tr class="${selected} ${recommended}" data-id="${esc(row.id)}" tabindex="0">
+        <td>
+          <div class="market-name">${esc(row.label)}</div>
+          <div class="muted">${esc(row.sublabel || "")}</div>
+        </td>
+        <td class="num mono">${px(row.yesBid)} / ${px(row.yesAsk)}</td>
+        <td class="num mono">${px(row.noBid)} / ${px(row.noAsk)}</td>
+        <td class="num mono">${money(row.mappedGbtc)}</td>
+        <td>${esc(trade)} ${badges.join(" ")}</td>
+        <td class="num ${pack ? cls(pack.spotPnl) : ""}">${stay}</td>
+        <td class="num ${pack ? cls(pack.worstCase) : ""}">${worst}</td>
+      </tr>
+    `;
+  }).join("");
+
+  const head = current.layout === "band"
+    ? `<tr><th>Band</th><th class="num">${esc(current.stayLabel)}</th><th class="num">If it leaves</th><th class="num">Debit</th></tr>`
+    : `<tr><th>Market</th><th class="num">Yes bid / ask</th><th class="num">No bid / ask</th><th class="num">Maps to</th><th>Trade</th><th class="num">${esc(current.stayLabel)}</th><th class="num">Worst case</th></tr>`;
+
+  host.innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  host.querySelectorAll("tr[data-id]").forEach((tr) => {
+    const select = () => {
+      state.selected = tr.dataset.id;
+      state.useAlternate = false;
+      renderTicket();
+      renderLadder();
+      updateScenario();
+    };
+    tr.addEventListener("click", select);
+    tr.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select();
+      }
+    });
+  });
+}
+
+function chartSegments(pack, board, bounds) {
+  const floors = floorsOf(pack).sort((a, b) => a - b);
+  const samples = [];
+  const steps = 90;
+  for (let i = 0; i <= steps; i += 1) {
+    samples.push(bounds.min + ((bounds.max - bounds.min) * i) / steps);
+  }
+  for (const floor of floors) samples.push(floor, floor + 0.01);
+  const unique = [...new Set(samples.map((n) => Number(n.toFixed(2))))].sort((a, b) => a - b);
+  const priced = unique.map((btc) => ({ btc, ...pnlAt(btc, pack, board) }));
+  const groups = [];
+  let current = [];
+  let index = 0;
+  for (const point of priced) {
+    while (index < floors.length && point.btc > floors[index]) {
+      if (current.length) groups.push(current);
+      current = [];
+      index += 1;
+    }
+    current.push(point);
+  }
+  if (current.length) groups.push(current);
+  return { groups, floors };
+}
+
+function drawChart(marker) {
+  const svg = $("chart");
+  const board = state.board;
+  const row = selectedRow();
+  const pack = activePackage(row);
+  if (!board || !row || !pack) {
+    svg.innerHTML = "";
+    return;
+  }
+  const bounds = state.bounds;
+  const { groups, floors } = chartSegments(pack, board, bounds);
+  const all = groups.flat();
+  let minY = Math.min(...all.map((point) => point.pnl), 0);
+  let maxY = Math.max(...all.map((point) => point.pnl), 0);
+  if (minY === maxY) maxY += 1;
+  const pad = Math.max(8, (maxY - minY) * 0.12);
+  minY -= pad;
+  maxY += pad;
+
+  const left = 64;
+  const right = 16;
+  const top = 16;
+  const bottom = 32;
+  const width = 720;
+  const height = 280;
+  const xOf = (btc) => left + ((btc - bounds.min) / (bounds.max - bounds.min)) * (width - left - right);
+  const yOf = (pnl) => top + ((maxY - pnl) / (maxY - minY)) * (height - top - bottom);
+  const pathOf = (points) => points.map((point) => `${xOf(point.btc).toFixed(1)},${yOf(point.pnl).toFixed(1)}`).join(" ");
+
+  const yTicks = 4;
+  let grid = "";
+  for (let i = 0; i <= yTicks; i += 1) {
+    const value = minY + ((maxY - minY) * i) / yTicks;
+    const y = yOf(value);
+    grid += `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="rgba(232,237,245,0.08)" />
+      <text x="${left - 8}" y="${y + 4}" fill="#93a0b5" font-size="11" text-anchor="end" font-family="ui-monospace, monospace">${esc(money(value, 0))}</text>`;
+  }
+
+  const ticks = [bounds.min, ...floors, bounds.max].filter((tick, index, list) => {
+    if (tick < bounds.min || tick > bounds.max) return false;
+    const x = xOf(tick);
+    return !list.slice(0, index).some((earlier) => earlier >= bounds.min && earlier <= bounds.max && Math.abs(xOf(earlier) - x) < 46);
+  });
+  let axis = "";
+  for (const tick of ticks) {
+    const label = tick >= 10000 ? `$${Math.round(tick / 1000)}k` : money(tick, 0);
+    axis += `<text x="${xOf(tick)}" y="${height - 8}" fill="#93a0b5" font-size="11" text-anchor="middle" font-family="ui-monospace, monospace">${esc(label)}</text>`;
+  }
+
+  const lines = floors.map((floor) => {
+    const x = xOf(floor);
+    return `<line x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" stroke="#e2b657" stroke-dasharray="4 4" />`;
+  }).join("");
+  const paths = groups.map((group) => `<polyline points="${pathOf(group)}" fill="none" stroke="#d7e0ea" stroke-width="2" />`).join("");
+  const markerX = xOf(Math.min(bounds.max, Math.max(bounds.min, marker.btc)));
+  const markerY = yOf(marker.pnl);
+  const stroke = marker.pnl >= 0 ? "#5dcaa5" : "#f07178";
+
+  svg.innerHTML = `
+    ${grid}
+    <line x1="${left}" y1="${yOf(0)}" x2="${width - right}" y2="${yOf(0)}" stroke="rgba(232,237,245,0.35)" />
+    ${lines}
+    ${paths}
+    <line x1="${markerX}" y1="${top}" x2="${markerX}" y2="${height - bottom}" stroke="${stroke}" stroke-opacity="0.8" />
+    <circle cx="${markerX}" cy="${markerY}" r="4.5" fill="${stroke}" />
+    ${axis}
+  `;
+}
+
+function updateScenario() {
+  const board = state.board;
+  const current = view();
+  const row = selectedRow();
+  const pack = activePackage(row);
+  const slider = $("btc-slider");
+  const number = $("btc-number");
+  if (!board || !slider || !number) return;
+
+  const key = `${board.event.ticker}:${state.strategy}`;
+  if (!state.bounds || state.bounds.key !== key) {
+    state.bounds = { ...sliderBounds(current?.rows ?? [], board), key };
+  }
+  slider.min = String(state.bounds.min);
+  slider.max = String(state.bounds.max);
+  slider.step = "1";
+  number.min = slider.min;
+  number.max = slider.max;
+  number.step = "1";
+
+  if (!state.sliderTouched || state.sliderValue == null) state.sliderValue = board.btc;
+  state.sliderValue = Math.min(state.bounds.max, Math.max(state.bounds.min, state.sliderValue));
+  if (document.activeElement !== slider) slider.value = String(Math.round(state.sliderValue));
+  if (document.activeElement !== number) number.value = String(Math.round(state.sliderValue));
+
+  if (!row || !pack) {
+    $("pnl").textContent = "—";
+    $("pnl").className = "pnl";
+    $("implied").textContent = "—";
+    $("breakdown").innerHTML = "";
+    $("chart").innerHTML = "";
+    return;
+  }
+
+  const scenario = pnlAt(state.sliderValue, pack, board);
+  $("pnl").textContent = money(scenario.pnl);
+  $("pnl").className = `pnl ${cls(scenario.pnl)}`;
+  $("implied").textContent = money(scenario.gbtc);
+  const kalshi = scenario.parts.map((part) => `<span>${esc(part.side)} <b>${part.wins ? money(part.pay, 0) : "$0.00"}</b></span>`).join("");
+  const option = pack.legs.some((leg) => leg.kind === "option")
+    ? `<span>Option <b>${money(scenario.optionValue)}</b></span>`
+    : "";
+  $("breakdown").innerHTML = `
+    <span>Bitcoin <b>${money(state.sliderValue, 0)}</b></span>
+    ${option}
+    ${kalshi}
+    <span>Cost <b>${money(pack.totalDebit)}</b></span>
+  `;
+  drawChart({ btc: state.sliderValue, pnl: scenario.pnl });
+}
+
+function renderBoard() {
+  const board = state.board;
+  $("title").textContent = board.event.title || "Bitcoin / GBTC hedge";
+  $("subtitle").textContent = board.event.subtitle || "";
+  $("countdown").textContent = countdown(board.event.closeTime);
+  if (!board.strategies[state.strategy]) state.strategy = "range";
+  renderStats();
+  renderStrategies();
+  renderEvents();
+  const current = view();
+  if (!state.selected || !current?.rows.some((row) => row.id === state.selected)) {
+    state.selected = current?.recommendedId || current?.rows[0]?.id || null;
+    state.useAlternate = false;
+  }
+  showBanner(board.optionsError && state.strategy !== "range" ? board.optionsError : "", true);
+  renderTicket();
+  renderLadder();
+  updateScenario();
+  const updated = new Date(board.fetchedAt).toLocaleTimeString();
+  $("status").textContent = `Updated ${updated}. Quotes refresh about every 30 seconds.`;
+}
+
+async function load() {
+  if (state.loading) return;
+  state.loading = true;
+  $("refresh").disabled = true;
+  try {
+    const query = state.eventTicker ? `?event=${encodeURIComponent(state.eventTicker)}` : "";
+    const response = await fetch(`/api/board${query}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Market data is unavailable");
+    state.board = data;
+    state.eventTicker = data.event.ticker;
+    showBanner("");
+    renderBoard();
+  } catch (error) {
+    showBanner(error.message || "Market data is unavailable", true);
+    if (!state.board) {
+      $("subtitle").textContent = "Market data did not load.";
+      $("status").textContent = "Refresh to try again.";
+    }
+  } finally {
+    state.loading = false;
+    $("refresh").disabled = false;
+  }
+}
+
+function bind() {
+  $("refresh").addEventListener("click", () => load());
+  const slider = $("btc-slider");
+  const number = $("btc-number");
+  const onSlide = (value) => {
+    const next = Number(value);
+    if (!Number.isFinite(next)) return;
+    state.sliderTouched = true;
+    state.sliderValue = next;
+    updateScenario();
+  };
+  slider.addEventListener("input", () => onSlide(slider.value));
+  number.addEventListener("input", () => onSlide(number.value));
+  setInterval(() => {
+    if (state.board?.event?.closeTime) {
+      $("countdown").textContent = countdown(state.board.event.closeTime);
+    }
+  }, 1000);
+  setInterval(() => load(), 30000);
+}
+
+bind();
+load();
