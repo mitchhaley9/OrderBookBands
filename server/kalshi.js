@@ -29,12 +29,12 @@ function isFridayAt5pm(iso) {
   return get("weekday") === "Fri" && get("hour") === "17" && get("minute") === "00";
 }
 
-async function listEvents() {
+async function listEvents(seriesTicker) {
   const events = [];
   let cursor = "";
   do {
     const url = new URL(`${BASE}/events`);
-    url.searchParams.set("series_ticker", "KXBTCD");
+    url.searchParams.set("series_ticker", seriesTicker);
     url.searchParams.set("status", "open");
     url.searchParams.set("limit", "200");
     if (cursor) url.searchParams.set("cursor", cursor);
@@ -75,6 +75,7 @@ function normalizeMarket(market) {
     ticker: market.ticker,
     label: market.yes_sub_title || market.subtitle || market.title,
     floorStrike: num(market.floor_strike),
+    capStrike: num(market.cap_strike),
     strikeType: market.strike_type,
     yesBid: num(market.yes_bid_dollars),
     yesAsk: num(market.yes_ask_dollars),
@@ -88,12 +89,14 @@ function normalizeMarket(market) {
 }
 
 export async function loadKalshi(eventTicker) {
-  const [series, events] = await Promise.all([
+  const [aboveSeries, rangeSeries, aboveEvents, rangeEvents] = await Promise.all([
     getJson(`${BASE}/series/KXBTCD`),
-    listEvents(),
+    getJson(`${BASE}/series/KXBTC`),
+    listEvents("KXBTCD"),
+    listEvents("KXBTC"),
   ]);
 
-  const fridays = events
+  const fridays = aboveEvents
     .map(normalizeEvent)
     .filter((event) => isFridayAt5pm(event.closeTime))
     .sort((a, b) => new Date(a.closeTime) - new Date(b.closeTime));
@@ -113,10 +116,23 @@ export async function loadKalshi(eventTicker) {
     .map(normalizeMarket)
     .filter((market) => market.strikeType === "greater" && market.floorStrike != null);
 
+  const rangeByClose = new Map(
+    rangeEvents.map(normalizeEvent).map((item) => [new Date(item.closeTime).getTime(), item]),
+  );
+  const rangeEvent = rangeByClose.get(new Date(event.closeTime).getTime());
+  let rangeMarkets = [];
+  if (rangeEvent) {
+    rangeMarkets = (await listMarkets(rangeEvent.ticker))
+      .map(normalizeMarket)
+      .filter((market) => market.strikeType === "between" && market.floorStrike != null && market.capStrike != null);
+  }
+
   return {
-    feeMultiplier: num(series.series?.fee_multiplier) ?? 1,
+    feeMultiplier: num(aboveSeries.series?.fee_multiplier) ?? 1,
+    rangeFeeMultiplier: num(rangeSeries.series?.fee_multiplier) ?? 1,
     events: fridays,
     event,
     markets,
+    rangeMarkets,
   };
 }

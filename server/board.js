@@ -50,6 +50,8 @@ async function loadBoard(eventTicker) {
     btcPerShare,
     expiration,
     feeMultiplier: kalshi.feeMultiplier,
+    rangeMarkets: kalshi.rangeMarkets,
+    rangeFeeMultiplier: kalshi.rangeFeeMultiplier,
   });
 
   return {
@@ -65,6 +67,34 @@ async function loadBoard(eventTicker) {
     events: kalshi.events,
     optionsError,
     strategies,
+    rangeFeeMultiplier: kalshi.rangeFeeMultiplier,
+    ladder: {
+      above: kalshi.markets.map(compactAbove),
+      ranges: (kalshi.rangeMarkets ?? []).map(compactRange),
+    },
+  };
+}
+
+function compactAbove(market) {
+  return {
+    ticker: market.ticker,
+    label: market.label,
+    floorStrike: market.floorStrike,
+    yesAsk: market.yesAsk,
+    noAsk: market.noAsk,
+    yesAskSize: market.yesAskSize,
+    yesBidSize: market.yesBidSize,
+  };
+}
+
+function compactRange(market) {
+  return {
+    ticker: market.ticker,
+    label: market.label,
+    floorStrike: market.floorStrike,
+    capStrike: market.capStrike,
+    yesAsk: market.yesAsk,
+    yesAskSize: market.yesAskSize,
   };
 }
 

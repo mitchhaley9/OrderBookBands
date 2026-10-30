@@ -10,7 +10,7 @@ const state = {
   loading: false,
 };
 
-const ORDER = ["range", "rally", "drop", "hedgeup", "hedgedown", "smallwin"];
+const ORDER = ["range", "rally", "drop", "hedgeup", "hedgedown", "box"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -58,11 +58,131 @@ function activePackage(row) {
 }
 
 function selectedRow() {
+  if (state.forecastRow && usesForecast()) return state.forecastRow;
   return view()?.rows.find((row) => row.id === state.selected) ?? null;
 }
 
+function usesForecast() {
+  return state.strategy === "range" || state.strategy === "box";
+}
+
+function quoteFee(contracts, price, multiplier) {
+  if (contracts <= 0 || !(price > 0) || price >= 1) return 0;
+  const raw = (multiplier ?? 1) * 0.07 * contracts * price * (1 - price);
+  return Math.ceil(raw * 100 - 1e-9) / 100;
+}
+
+function quoteCents(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function lineName(label) {
+  return String(label || "").replace(" or above", "");
+}
+
+function buildForecast() {
+  const board = state.board;
+  const low = Number(state.forecastLow);
+  const high = Number(state.forecastHigh);
+  if (!board?.ladder || !usesForecast() || !(low > 0) || !(high > low)) return null;
+  const above = board.ladder.above.filter((market) => market.yesAsk > 0.01 && market.yesAsk < 0.99 && market.noAsk > 0.01 && market.noAsk < 0.99);
+  const yes = above.filter((market) => market.floorStrike < low).sort((a, b) => b.floorStrike - a.floorStrike)[0];
+  const no = above.filter((market) => market.floorStrike >= high).sort((a, b) => a.floorStrike - b.floorStrike)[0];
+  if (!yes || !no) {
+    return { error: "No open strikes cover that range." };
+  }
+  const buckets = state.strategy === "box"
+    ? board.ladder.ranges.filter((bucket) => bucket.yesAsk > 0.01 && bucket.yesAsk < 0.99 && bucket.floorStrike > yes.floorStrike && bucket.capStrike <= no.floorStrike)
+    : [];
+  const unit = yes.yesAsk + no.noAsk + buckets.reduce((sum, bucket) => sum + bucket.yesAsk, 0);
+  let contracts = Math.max(1, Math.min(800, Math.floor(500 / unit)));
+  for (const size of [yes.yesAskSize, no.yesBidSize, ...buckets.map((bucket) => bucket.yesAskSize)]) {
+    if (size != null && size >= 1) contracts = Math.min(contracts, Math.floor(size));
+  }
+  if (contracts < 1) return { error: "Not enough size at the ask for that range." };
+
+  const rangeFee = board.rangeFeeMultiplier ?? board.feeMultiplier;
+  const fee = quoteCents(
+    quoteFee(contracts, yes.yesAsk, board.feeMultiplier)
+    + quoteFee(contracts, no.noAsk, board.feeMultiplier)
+    + buckets.reduce((sum, bucket) => sum + quoteFee(contracts, bucket.yesAsk, rangeFee), 0),
+  );
+  const totalDebit = quoteCents(contracts * unit + fee);
+  const legs = [
+    {
+      kind: "kalshi",
+      side: "yes",
+      floorStrike: yes.floorStrike,
+      label: yes.label,
+      ask: yes.yesAsk,
+      contracts,
+      size: yes.yesAskSize,
+    },
+    {
+      kind: "kalshi",
+      side: "no",
+      floorStrike: no.floorStrike,
+      label: no.label,
+      ask: no.noAsk,
+      contracts,
+      size: no.yesBidSize,
+    },
+    ...buckets.map((bucket) => ({
+      kind: "kalshi",
+      side: "yes",
+      strikeType: "between",
+      floorStrike: bucket.floorStrike,
+      capStrike: bucket.capStrike,
+      label: bucket.label,
+      ask: bucket.yesAsk,
+      contracts,
+      size: bucket.yesAskSize,
+    })),
+  ];
+  const stay = quoteCents(2 * contracts - totalDebit);
+  const hit = quoteCents(stay + (buckets.length ? contracts : 0));
+  const leave = quoteCents(contracts - totalDebit);
+  const lowName = lineName(yes.label);
+  const highName = lineName(no.label);
+  return {
+    id: "forecast",
+    label: `${lowName} to ${highName}`,
+    package: {
+      legs,
+      illiquid: false,
+      sizeShort: legs.some((leg) => leg.size != null && leg.size < leg.contracts),
+      fee,
+      totalDebit,
+      worstCase: leave,
+      spotPnl: stay,
+      story: buckets.length
+        ? "Sized to your range. Both wing contracts pay anywhere inside it, and a range bucket pays an extra $1 per contract if Friday lands in that slice. Outside the strikes, only one wing pays."
+        : "Sized to your range. Both contracts pay if Friday finishes inside these strikes. Outside, only one pays.",
+      metrics: [
+        { label: "If it finishes in your range", value: stay },
+        ...(buckets.length ? [{ label: "If it also hits a bucket", value: hit }] : []),
+        { label: "If it leaves the strikes", value: leave },
+        { label: "All-in debit", value: totalDebit },
+        { label: "Taker fee", value: fee },
+      ],
+    },
+    note: `Uses YES above ${lowName} and NO above ${highName}${buckets.length ? `, plus ${buckets.length} range bucket${buckets.length === 1 ? "" : "s"}` : ""}.`,
+  };
+}
+
 function floorsOf(pack) {
-  return (pack?.legs ?? []).filter((leg) => leg.kind === "kalshi").map((leg) => leg.floorStrike);
+  const points = [];
+  for (const leg of pack?.legs ?? []) {
+    if (leg.kind !== "kalshi") continue;
+    if (leg.floorStrike != null) points.push(leg.floorStrike);
+    if (leg.capStrike != null) points.push(leg.capStrike);
+  }
+  return points;
+}
+
+function kalshiWins(leg, btc) {
+  if (leg.strikeType === "between") return btc >= leg.floorStrike && btc <= leg.capStrike;
+  return leg.side === "no" ? btc <= leg.floorStrike : btc > leg.floorStrike;
 }
 
 function sliderBounds() {
@@ -79,7 +199,7 @@ function pnlAt(btc, pack, board) {
       const unit = leg.right === "call" ? Math.max(gbtc - leg.strike, 0) : Math.max(leg.strike - gbtc, 0);
       optionValue += 100 * (leg.contracts || 1) * unit;
     } else {
-      const wins = leg.side === "no" ? btc <= leg.floorStrike : btc > leg.floorStrike;
+      const wins = kalshiWins(leg, btc);
       const pay = wins ? leg.contracts : 0;
       kalshiPayout += pay;
       parts.push({ side: leg.side.toUpperCase(), pay, wins });
@@ -138,6 +258,7 @@ function renderStrategies() {
       const next = view();
       state.selected = next?.recommendedId || next?.rows[0]?.id || null;
       renderStrategies();
+      syncForecast();
       renderTicket();
       renderLadder();
       updateScenario();
@@ -211,7 +332,8 @@ function renderTicket() {
     return;
   }
 
-  const recommended = row.id === current.recommendedId && !state.useAlternate && !pack.illiquid;
+  const recommended = !state.forecastRow && row.id === current.recommendedId && !state.useAlternate && !pack.illiquid;
+  const kicker = state.forecastRow && usesForecast() ? "Your range" : recommended ? current.name : "Selected trade";
   let warning = "";
   if (pack.illiquid) {
     warning = `<p class="banner">This option has an ask and no bid, so it is not an executable recommendation.</p>`;
@@ -238,7 +360,7 @@ function renderTicket() {
       : "";
 
   ticket.innerHTML = `
-    <p class="kicker">${recommended ? esc(current.name) : "Selected trade"}</p>
+    <p class="kicker">${esc(kicker)}</p>
     ${warning}
     <div class="orders">${orderLines(pack)}</div>
     <div class="metrics">${metrics}</div>
@@ -279,7 +401,10 @@ function renderLadder() {
     if (recommended && !pack?.illiquid) badges.push(`<span class="pill good">Recommended</span>`);
     const stay = pack ? money(pack.spotPnl) : "—";
     const worst = pack ? money(pack.worstCase) : "—";
-    if (current.layout === "band") {
+    if (current.layout === "band" || current.layout === "flat") {
+      const leaveCell = current.layout === "flat"
+        ? ""
+        : `<td class="num ${pack ? cls(pack.worstCase) : ""}">${worst}</td>`;
       return `
         <tr class="${selected} ${recommended}" data-id="${esc(row.id)}" tabindex="0">
           <td>
@@ -288,7 +413,7 @@ function renderLadder() {
             ${badges.join(" ")}
           </td>
           <td class="num ${pack ? cls(pack.spotPnl) : ""}">${stay}</td>
-          <td class="num ${pack ? cls(pack.worstCase) : ""}">${worst}</td>
+          ${leaveCell}
           <td class="num">${pack ? money(pack.totalDebit) : "—"}</td>
         </tr>
       `;
@@ -314,9 +439,11 @@ function renderLadder() {
     `;
   }).join("");
 
-  const head = current.layout === "band"
-    ? `<tr><th>Band</th><th class="num">${esc(current.stayLabel)}</th><th class="num">If it leaves</th><th class="num">Debit</th></tr>`
-    : `<tr><th>Market</th><th class="num">Yes bid / ask</th><th class="num">No bid / ask</th><th class="num">Maps to</th><th>Trade</th><th class="num">${esc(current.stayLabel)}</th><th class="num">Worst case</th></tr>`;
+  const head = current.layout === "flat"
+    ? `<tr><th>Bucket</th><th class="num">Any finish</th><th class="num">Debit</th></tr>`
+    : current.layout === "band"
+      ? `<tr><th>Band</th><th class="num">${esc(current.stayLabel)}</th><th class="num">If it leaves</th><th class="num">Debit</th></tr>`
+      : `<tr><th>Market</th><th class="num">Yes bid / ask</th><th class="num">No bid / ask</th><th class="num">Maps to</th><th>Trade</th><th class="num">${esc(current.stayLabel)}</th><th class="num">Worst case</th></tr>`;
 
   host.innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
   host.querySelectorAll("tr[data-id]").forEach((tr) => {
@@ -482,6 +609,30 @@ function updateScenario() {
   drawChart({ btc: state.sliderValue, pnl: scenario.pnl });
 }
 
+function syncForecast() {
+  const form = $("forecast");
+  if (!form) return;
+  form.hidden = !usesForecast();
+  const built = buildForecast();
+  state.forecastRow = built && !built.error ? built : null;
+  const note = $("forecast-note");
+  if (!usesForecast()) {
+    note.textContent = "";
+    return;
+  }
+  const lowFilled = String(state.forecastLow ?? "") !== "";
+  const highFilled = String(state.forecastHigh ?? "") !== "";
+  if (!lowFilled && !highFilled) {
+    note.textContent = "Leave blank to use the automatic order.";
+    return;
+  }
+  if (!built) {
+    note.textContent = "Enter a bottom below the top.";
+    return;
+  }
+  note.textContent = built.error || built.note || "";
+}
+
 function renderBoard() {
   const board = state.board;
   $("title").textContent = board.event.title || "Bitcoin / GBTC hedge";
@@ -490,6 +641,7 @@ function renderBoard() {
   if (!board.strategies[state.strategy]) state.strategy = "range";
   renderStats();
   renderStrategies();
+  syncForecast();
   renderEvents();
   const current = view();
   if (!state.selected || !current?.rows.some((row) => row.id === state.selected)) {
@@ -542,6 +694,20 @@ function bind() {
   };
   slider.addEventListener("input", () => onSlide(slider.value));
   number.addEventListener("input", () => onSlide(number.value));
+  const onForecast = () => {
+    state.forecastLow = $("forecast-low").value;
+    state.forecastHigh = $("forecast-high").value;
+    syncForecast();
+    renderTicket();
+    updateScenario();
+  };
+  $("forecast-low").addEventListener("input", onForecast);
+  $("forecast-high").addEventListener("input", onForecast);
+  $("forecast-clear").addEventListener("click", () => {
+    $("forecast-low").value = "";
+    $("forecast-high").value = "";
+    onForecast();
+  });
   setInterval(() => {
     if (state.board?.event?.closeTime) {
       $("countdown").textContent = countdown(state.board.event.closeTime);

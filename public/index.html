@@ -32,6 +32,20 @@
       <div id="banner"></div>
       <h2 class="section-title">Choose Strategy</h2>
       <div class="strategies" id="strategies"></div>
+      <form class="forecast" id="forecast" hidden>
+        <div>
+          <p class="label">Your Bitcoin range</p>
+          <p class="chart-note">Optional. Used by Paid if it stays and Range boost.</p>
+        </div>
+        <label>Bottom
+          <input id="forecast-low" type="number" inputmode="decimal" min="1000" step="500" placeholder="76000" aria-label="Bottom of your Bitcoin range" />
+        </label>
+        <label>Top
+          <input id="forecast-high" type="number" inputmode="decimal" min="1000" step="500" placeholder="80000" aria-label="Top of your Bitcoin range" />
+        </label>
+        <button id="forecast-clear" type="button">Clear</button>
+        <p class="chart-note" id="forecast-note"></p>
+      </form>
       <div class="events" id="events"></div>
 
       <div class="split">
