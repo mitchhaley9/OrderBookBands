@@ -47,6 +47,32 @@ export async function yahooPrice(symbol) {
   }
 }
 
+async function nasdaqLastSale(symbol) {
+  const url = new URL(`https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/info`);
+  url.searchParams.set("assetclass", "etf");
+  const response = await fetch(url, {
+    headers: BROWSER,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) {
+    throw new Error(`Nasdaq price for ${symbol} responded ${response.status}`);
+  }
+  const payload = await response.json();
+  const price = parseMoney(payload.data?.primaryData?.lastSalePrice);
+  if (!(price > 0)) {
+    throw new Error(`Nasdaq returned no price for ${symbol}`);
+  }
+  return price;
+}
+
+export async function loadGbtcSpot() {
+  try {
+    return await yahooPrice("GBTC");
+  } catch {
+    return nasdaqLastSale("GBTC");
+  }
+}
+
 export async function loadBitcoin() {
   try {
     return { price: await yahooPrice("BTC-USD"), source: "Yahoo" };

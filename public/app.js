@@ -1,5 +1,6 @@
 const state = {
   board: null,
+  cadence: "weekly",
   strategy: "range",
   eventTicker: "",
   selected: null,
@@ -156,8 +157,8 @@ function buildForecast() {
       worstCase: leave,
       spotPnl: stay,
       story: buckets.length
-        ? "Sized to your range. Both wing contracts pay anywhere inside it, and a range bucket pays an extra $1 per contract if Friday lands in that slice. Outside the strikes, only one wing pays."
-        : "Sized to your range. Both contracts pay if Friday finishes inside these strikes. Outside, only one pays.",
+        ? `Sized to your range. Both wing contracts pay anywhere inside it, and a range bucket pays an extra $1 per contract if ${state.cadence === "daily" ? "the 5pm settlement" : "Friday"} lands in that slice. Outside the strikes, only one wing pays.`
+        : `Sized to your range. Both contracts pay if ${state.cadence === "daily" ? "the 5pm settlement" : "Friday"} finishes inside these strikes. Outside, only one pays.`,
       metrics: [
         { label: "If it finishes in your range", value: stay },
         ...(buckets.length ? [{ label: "If it also hits a bucket", value: hit }] : []),
@@ -229,12 +230,33 @@ function showBanner(message, isError) {
 
 function renderStats() {
   const board = state.board;
+  const settlementLabel = state.cadence === "daily" ? "Settles" : "Options";
   $("stats").innerHTML = `
     <div class="stat"><span>Bitcoin · ${esc(board.btcSource)}</span><strong>${money(board.btc, 0)}</strong></div>
     <div class="stat"><span>GBTC</span><strong>${money(board.gbtc)}</strong></div>
     <div class="stat"><span>1 share</span><strong>${board.btcPerShare.toFixed(6)} BTC</strong></div>
-    <div class="stat"><span>Options</span><strong>${esc(board.expirationLabel)}</strong></div>
+    <div class="stat"><span>${settlementLabel}</span><strong>${esc(board.expirationLabel)}</strong></div>
   `;
+}
+
+function paintCadence() {
+  const daily = state.cadence === "daily";
+  $("cadence-weekly").setAttribute("aria-pressed", String(!daily));
+  $("cadence-daily").setAttribute("aria-pressed", String(daily));
+  $("eyebrow").textContent = daily
+    ? "Kalshi daily Bitcoin"
+    : "Kalshi Friday Bitcoin × GBTC options";
+  $("risks").textContent = daily
+    ? "Kalshi uses the 60-second CF Benchmarks BRTI average into 5:00pm ET. Contracts are priced at the ask, and the cost includes the taker fee. A flat worst case is still not a locked profit."
+    : "The floor assumes GBTC stays at today’s ratio to Bitcoin. Equity options stop at 4:00pm ET. Kalshi uses the 60-second CF Benchmarks BRTI average into 5:00pm ET. Both legs are priced at the ask, and the Kalshi cost includes the taker fee. A flat worst case is still not a locked profit.";
+  $("slider-label").textContent = daily ? "Settlement Bitcoin price" : "Friday Bitcoin price";
+  $("btc-slider").setAttribute("aria-label", daily
+    ? "Hypothetical Bitcoin settlement price"
+    : "Hypothetical Friday Bitcoin settlement price");
+  $("ladder-kicker").textContent = daily ? "Ladder" : "Friday ladder";
+  $("chart-note").textContent = daily
+    ? "The line breaks at the Kalshi settlement. Payout is $1 per winning contract. GBTC is Bitcoin times the share ratio from this refresh."
+    : "The line breaks at the Kalshi settlement. Option value is intrinsic only. GBTC is Bitcoin times the share ratio from this refresh.";
 }
 
 function renderStrategies() {
@@ -635,6 +657,7 @@ function syncForecast() {
 
 function renderBoard() {
   const board = state.board;
+  paintCadence();
   $("title").textContent = board.event.title || "Bitcoin / GBTC hedge";
   $("subtitle").textContent = board.event.subtitle || "";
   $("countdown").textContent = countdown(board.event.closeTime);
@@ -656,33 +679,59 @@ function renderBoard() {
   $("status").textContent = `Updated ${updated}. Quotes refresh about every 30 seconds.`;
 }
 
+let loadGeneration = 0;
+
 async function load() {
-  if (state.loading) return;
+  const generation = ++loadGeneration;
   state.loading = true;
   $("refresh").disabled = true;
   try {
-    const query = state.eventTicker ? `?event=${encodeURIComponent(state.eventTicker)}` : "";
-    const response = await fetch(`/api/board${query}`);
+    const params = new URLSearchParams();
+    params.set("cadence", state.cadence);
+    if (state.eventTicker) params.set("event", state.eventTicker);
+    const response = await fetch(`/api/board?${params}`);
     const data = await response.json();
+    if (generation !== loadGeneration) return;
     if (!response.ok) throw new Error(data.error || "Market data is unavailable");
     state.board = data;
+    state.cadence = data.cadence === "daily" ? "daily" : "weekly";
     state.eventTicker = data.event.ticker;
     showBanner("");
     renderBoard();
   } catch (error) {
+    if (generation !== loadGeneration) return;
     showBanner(error.message || "Market data is unavailable", true);
     if (!state.board) {
       $("subtitle").textContent = "Market data did not load.";
       $("status").textContent = "Refresh to try again.";
     }
   } finally {
-    state.loading = false;
-    $("refresh").disabled = false;
+    if (generation === loadGeneration) {
+      state.loading = false;
+      $("refresh").disabled = false;
+    }
   }
+}
+
+function setCadence(next) {
+  if (state.cadence === next) return;
+  state.cadence = next;
+  state.eventTicker = "";
+  state.selected = null;
+  state.useAlternate = false;
+  state.bounds = null;
+  if (next === "daily" && state.strategy !== "range" && state.strategy !== "box") {
+    state.strategy = "range";
+  }
+  paintCadence();
+  $("subtitle").textContent = next === "daily" ? "Loading daily markets…" : "Loading Friday markets…";
+  load();
 }
 
 function bind() {
   $("refresh").addEventListener("click", () => load());
+  $("cadence-weekly").addEventListener("click", () => setCadence("weekly"));
+  $("cadence-daily").addEventListener("click", () => setCadence("daily"));
   const slider = $("btc-slider");
   const number = $("btc-number");
   const onSlide = (value) => {

@@ -1,5 +1,5 @@
 import { loadKalshi } from "./kalshi.js";
-import { loadBitcoin, loadGbtcChain, newYorkDate, yahooPrice } from "./options.js";
+import { loadBitcoin, loadGbtcChain, loadGbtcSpot, newYorkDate } from "./options.js";
 import { buildStrategies } from "./hedge.js";
 
 const cache = new Map();
@@ -14,9 +14,10 @@ function expirationLabel(iso) {
   }).format(new Date(iso));
 }
 
-async function loadBoard(eventTicker) {
+async function loadBoard(eventTicker, cadence) {
+  const daily = cadence === "daily";
   const [kalshi, bitcoin] = await Promise.all([
-    loadKalshi(eventTicker),
+    loadKalshi(eventTicker, cadence),
     loadBitcoin(),
   ]);
   const btc = bitcoin.price;
@@ -24,16 +25,18 @@ async function loadBoard(eventTicker) {
   const expiration = newYorkDate(kalshi.event.closeTime);
   let chain = null;
   let optionsError = null;
-  try {
-    chain = await loadGbtcChain(expiration);
-  } catch (error) {
-    optionsError = error.message;
+  if (!daily) {
+    try {
+      chain = await loadGbtcChain(expiration);
+    } catch (error) {
+      optionsError = error.message;
+    }
   }
 
   let gbtc = chain?.lastPrice ?? null;
   if (!gbtc) {
     try {
-      gbtc = await yahooPrice("GBTC");
+      gbtc = await loadGbtcSpot();
     } catch {
       gbtc = null;
     }
@@ -52,10 +55,13 @@ async function loadBoard(eventTicker) {
     feeMultiplier: kalshi.feeMultiplier,
     rangeMarkets: kalshi.rangeMarkets,
     rangeFeeMultiplier: kalshi.rangeFeeMultiplier,
+    includeOptions: !daily,
+    daily,
   });
 
   return {
     fetchedAt: new Date().toISOString(),
+    cadence,
     btc,
     btcSource: bitcoin.source,
     gbtc,
@@ -98,13 +104,14 @@ function compactRange(market) {
   };
 }
 
-export function boardFor(eventTicker) {
-  const key = eventTicker || "";
+export function boardFor(eventTicker, cadence = "weekly") {
+  const mode = cadence === "daily" ? "daily" : "weekly";
+  const key = `${mode}:${eventTicker || ""}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 20_000) return Promise.resolve(hit.data);
   if (inflight.has(key)) return inflight.get(key);
 
-  const pending = loadBoard(eventTicker || undefined)
+  const pending = loadBoard(eventTicker || undefined, mode)
     .then((data) => {
       cache.set(key, { at: Date.now(), data });
       return data;

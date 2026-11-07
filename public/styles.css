@@ -221,12 +221,13 @@ button:hover { border-color: rgba(142, 182, 255, 0.45); }
   box-shadow: inset 0 0 0 1px var(--blue);
 }
 
-.events {
+.cadence, .events {
   display: flex;
   gap: 8px;
   margin-bottom: 14px;
 }
 
+.cadence button[aria-pressed="true"],
 .events button[aria-pressed="true"] {
   border-color: var(--blue);
   color: white;

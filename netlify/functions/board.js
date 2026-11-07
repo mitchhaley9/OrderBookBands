@@ -2,7 +2,8 @@ import { boardFor, explainFetchError } from "../../server/board.js";
 
 export async function handler(event) {
   try {
-    const data = await boardFor(event.queryStringParameters?.event || "");
+    const cadence = event.queryStringParameters?.cadence === "daily" ? "daily" : "weekly";
+    const data = await boardFor(event.queryStringParameters?.event || "", cadence);
     return {
       statusCode: 200,
       headers: {

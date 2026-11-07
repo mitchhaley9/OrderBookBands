@@ -50,7 +50,8 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/api/board") {
     try {
-      const data = await boardFor(url.searchParams.get("event") || "");
+      const cadence = url.searchParams.get("cadence") === "daily" ? "daily" : "weekly";
+      const data = await boardFor(url.searchParams.get("event") || "", cadence);
       sendJson(res, 200, data);
     } catch (error) {
       sendJson(res, 502, { error: explainFetchError(error) });

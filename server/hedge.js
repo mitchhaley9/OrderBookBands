@@ -235,7 +235,7 @@ function dollars(value) {
   return Math.round(value).toLocaleString("en-US");
 }
 
-function buildRange({ markets, spot, feeMultiplier }) {
+function buildRange({ markets, spot, feeMultiplier, daily }) {
   const usable = markets.filter((market) => tradable(market.yesAsk) && tradable(market.noAsk));
   const lows = usable.filter((market) => market.floorStrike < spot);
   const highs = usable.filter((market) => market.floorStrike > spot);
@@ -282,7 +282,9 @@ function buildRange({ markets, spot, feeMultiplier }) {
           spotPnl: inside,
           covered: outside >= -0.005,
           summary: `1 YES ${lowName} + 1 NO ${highName}`,
-          story: "Both contracts pay if Friday’s print stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise.",
+          story: daily
+            ? "Both contracts pay if the 5pm settlement stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise."
+            : "Both contracts pay if Friday’s print stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise.",
           metrics: [
             { label: "If it stays inside", value: inside },
             { label: "If it leaves the band", value: outside },
@@ -304,7 +306,9 @@ function buildRange({ markets, spot, feeMultiplier }) {
   return {
     id: "range",
     name: "Paid if it stays",
-    blurb: "YES under today’s price and NO over it. Both pay when Friday lands between them.",
+    blurb: daily
+      ? "YES under today’s price and NO over it. Both pay when the 5pm settlement lands between them."
+      : "YES under today’s price and NO over it. Both pay when Friday lands between them.",
     stayLabel: "If it stays inside",
     layout: "band",
     rows,
@@ -557,12 +561,17 @@ function preview(rows, id, field) {
 }
 
 export function buildStrategies(input) {
+  const optionStrategies = input.includeOptions === false
+    ? []
+    : [
+      buildCarry("rally", input),
+      buildCarry("drop", input),
+      buildHedge("up", input),
+      buildHedge("down", input),
+    ];
   const strategies = [
     buildRange(input),
-    buildCarry("rally", input),
-    buildCarry("drop", input),
-    buildHedge("up", input),
-    buildHedge("down", input),
+    ...optionStrategies,
     buildBox(input),
   ];
   return Object.fromEntries(strategies.map((strategy) => [strategy.id, strategy]));

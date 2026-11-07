@@ -16,8 +16,7 @@ function num(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-function isFridayAt5pm(iso) {
-  if (!iso) return false;
+function newYorkClock(iso) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
     weekday: "short",
@@ -26,7 +25,19 @@ function isFridayAt5pm(iso) {
     hourCycle: "h23",
   }).formatToParts(new Date(iso));
   const get = (type) => parts.find((part) => part.type === type)?.value;
-  return get("weekday") === "Fri" && get("hour") === "17" && get("minute") === "00";
+  return { weekday: get("weekday"), hour: get("hour"), minute: get("minute") };
+}
+
+function is5pm(iso) {
+  if (!iso) return false;
+  const clock = newYorkClock(iso);
+  return clock.hour === "17" && clock.minute === "00";
+}
+
+function isFridayAt5pm(iso) {
+  if (!iso) return false;
+  const clock = newYorkClock(iso);
+  return clock.weekday === "Fri" && clock.hour === "17" && clock.minute === "00";
 }
 
 async function listEvents(seriesTicker) {
@@ -88,7 +99,8 @@ function normalizeMarket(market) {
   };
 }
 
-export async function loadKalshi(eventTicker) {
+export async function loadKalshi(eventTicker, cadence = "weekly") {
+  const daily = cadence === "daily";
   const [aboveSeries, rangeSeries, aboveEvents, rangeEvents] = await Promise.all([
     getJson(`${BASE}/series/KXBTCD`),
     getJson(`${BASE}/series/KXBTC`),
@@ -96,20 +108,20 @@ export async function loadKalshi(eventTicker) {
     listEvents("KXBTC"),
   ]);
 
-  const fridays = aboveEvents
+  const matches = aboveEvents
     .map(normalizeEvent)
-    .filter((event) => isFridayAt5pm(event.closeTime))
+    .filter((event) => (daily ? is5pm(event.closeTime) : isFridayAt5pm(event.closeTime)))
     .sort((a, b) => new Date(a.closeTime) - new Date(b.closeTime));
 
-  if (!fridays.length) {
-    throw new Error("No Friday 5pm Bitcoin market is open");
+  if (!matches.length) {
+    throw new Error(daily ? "No 5pm Bitcoin market is open" : "No Friday 5pm Bitcoin market is open");
   }
 
   const event = eventTicker
-    ? fridays.find((item) => item.ticker === eventTicker)
-    : fridays[0];
+    ? matches.find((item) => item.ticker === eventTicker)
+    : matches[0];
   if (!event) {
-    throw new Error(`Friday market ${eventTicker} is not open`);
+    throw new Error(daily ? `5pm market ${eventTicker} is not open` : `Friday market ${eventTicker} is not open`);
   }
 
   const markets = (await listMarkets(event.ticker))
@@ -130,7 +142,7 @@ export async function loadKalshi(eventTicker) {
   return {
     feeMultiplier: num(aboveSeries.series?.fee_multiplier) ?? 1,
     rangeFeeMultiplier: num(rangeSeries.series?.fee_multiplier) ?? 1,
-    events: fridays,
+    events: matches,
     event,
     markets,
     rangeMarkets,
