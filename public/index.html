@@ -3,84 +3,137 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0a0d12" />
     <title>Bitcoin / GBTC hedge</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main class="app">
       <header class="top">
-        <div>
-          <div class="cadence" role="group" aria-label="Market cadence">
-            <button id="cadence-weekly" type="button" aria-pressed="true">Weekly</button>
-            <button id="cadence-daily" type="button" aria-pressed="false">Daily</button>
+        <div class="intro">
+          <div class="topline">
+            <div class="cadence" role="group" aria-label="Market cadence">
+              <button id="cadence-weekly" type="button" aria-pressed="true">Weekly</button>
+              <button id="cadence-daily" type="button" aria-pressed="false">Daily</button>
+            </div>
+            <p class="eyebrow" id="eyebrow">Kalshi Friday Bitcoin × GBTC options</p>
           </div>
-          <p class="eyebrow" id="eyebrow">Kalshi Friday Bitcoin × GBTC options</p>
           <h1 id="title">Bitcoin / GBTC hedge</h1>
           <p class="subhead" id="subtitle">Loading Friday markets…</p>
         </div>
         <div class="top-actions">
           <div class="countdown">
+            <span class="countdown-label">Settlement · 5:00pm ET</span>
             <b id="countdown">—</b>
-            <span>to 5:00pm ET settlement</span>
           </div>
-          <button id="refresh" type="button">Refresh</button>
+          <button class="refresh-btn" id="refresh" type="button">Refresh</button>
         </div>
       </header>
 
-      <section class="stats" id="stats"></section>
-      <p class="risks" id="risks">
-        The floor assumes GBTC stays at today’s ratio to Bitcoin. Equity options stop at 4:00pm ET.
-        Kalshi uses the 60-second CF Benchmarks BRTI average into 5:00pm ET. Both legs are priced at the ask,
-        and the Kalshi cost includes the taker fee. A flat worst case is still not a locked profit.
-      </p>
-      <div id="banner"></div>
-      <h2 class="section-title">Choose Strategy</h2>
-      <div class="strategies" id="strategies"></div>
-      <form class="forecast" id="forecast" hidden>
-        <div>
-          <p class="label">Your Bitcoin range</p>
-          <p class="chart-note">Optional. Used by Paid if it stays and Range boost.</p>
-        </div>
-        <label>Bottom
-          <input id="forecast-low" type="number" inputmode="decimal" min="1000" step="500" placeholder="76000" aria-label="Bottom of your Bitcoin range" />
-        </label>
-        <label>Top
-          <input id="forecast-high" type="number" inputmode="decimal" min="1000" step="500" placeholder="80000" aria-label="Top of your Bitcoin range" />
-        </label>
-        <button id="forecast-clear" type="button">Clear</button>
-        <p class="chart-note" id="forecast-note"></p>
-      </form>
-      <div class="events" id="events"></div>
-
-      <div class="split">
-        <section class="card" id="ticket"></section>
-        <section class="card" id="lab">
-          <div class="lab-head">
-            <div>
-              <p class="label">Profit and loss</p>
-              <p class="pnl" id="pnl">—</p>
-            </div>
-            <div>
-              <p class="label">Implied GBTC</p>
-              <p class="mono" id="implied">—</p>
-            </div>
-          </div>
-          <p class="label slider-label" id="slider-label">Friday Bitcoin price</p>
-          <div class="slider-row">
-            <input id="btc-slider" type="range" aria-label="Hypothetical Friday Bitcoin settlement price" />
-            <input id="btc-number" type="number" aria-label="Bitcoin settlement price" />
-          </div>
-          <div class="breakdown" id="breakdown"></div>
-          <svg id="chart" viewBox="0 0 720 280" role="img" aria-label="Payoff chart"></svg>
-          <p class="chart-note" id="chart-note">
-            The line breaks at the Kalshi settlement. Option value is intrinsic only. GBTC is Bitcoin times the share ratio from this refresh.
+      <section class="snapshot" aria-label="Market snapshot">
+        <div class="stats" id="stats"></div>
+        <details class="fine-print">
+          <summary>Assumptions and risks</summary>
+          <p class="risks" id="risks">
+            The floor assumes GBTC stays at today’s ratio to Bitcoin. Equity options stop at 4:00pm ET.
+            Kalshi uses the 60-second CF Benchmarks BRTI average into 5:00pm ET. Both legs are priced at the ask,
+            and the Kalshi cost includes the taker fee. A flat worst case is still not a locked profit.
           </p>
-        </section>
-      </div>
+        </details>
+      </section>
+      <div id="banner"></div>
 
-      <section class="card ladder">
-        <p class="kicker" id="ladder-kicker">Friday ladder</p>
-        <div id="ladder"></div>
+      <section class="flow-section" aria-labelledby="strategy-title">
+        <div class="section-head">
+          <div>
+            <p class="step">Step 1</p>
+            <h2 class="section-title" id="strategy-title">Choose a strategy</h2>
+          </div>
+          <p class="section-hint">Pick the outcome you want. The ticket below updates to match.</p>
+        </div>
+        <div class="strategies" id="strategies"></div>
+        <form class="forecast" id="forecast" hidden>
+          <div class="forecast-intro">
+            <p class="forecast-title">Your Bitcoin range <span>Optional</span></p>
+            <p class="chart-note">Used by Paid if it stays and Range boost.</p>
+          </div>
+          <div class="range-fields">
+            <label>Bottom
+              <input id="forecast-low" type="number" inputmode="decimal" min="1000" step="500" placeholder="76000" aria-label="Bottom of your Bitcoin range" />
+            </label>
+            <span class="range-sep" aria-hidden="true">to</span>
+            <label>Top
+              <input id="forecast-high" type="number" inputmode="decimal" min="1000" step="500" placeholder="80000" aria-label="Top of your Bitcoin range" />
+            </label>
+            <button id="forecast-clear" class="ghost-btn" type="button">Clear</button>
+          </div>
+          <p class="chart-note" id="forecast-note"></p>
+        </form>
+        <div class="event-row" id="event-row" hidden>
+          <span class="event-label">Market</span>
+          <div class="events" id="events"></div>
+        </div>
+      </section>
+
+      <section class="flow-section" aria-labelledby="review-title">
+        <div class="section-head">
+          <div>
+            <p class="step">Step 2</p>
+            <h2 class="section-title" id="review-title">Review the trade</h2>
+          </div>
+          <p class="section-hint">Check what you’d buy, then test different settlement prices.</p>
+        </div>
+        <div class="split">
+          <section class="card ticket-card" id="ticket" aria-label="Order ticket"></section>
+          <section class="card lab" id="lab" aria-label="Profit and loss scenario">
+            <div class="lab-head">
+              <div>
+                <p class="label">Profit and loss</p>
+                <p class="pnl" id="pnl">—</p>
+              </div>
+              <div class="implied-block">
+                <p class="label">Implied GBTC</p>
+                <p class="mono" id="implied">—</p>
+              </div>
+            </div>
+            <p class="label slider-label" id="slider-label">Friday Bitcoin price</p>
+            <div class="slider-row">
+              <input id="btc-slider" type="range" aria-label="Hypothetical Friday Bitcoin settlement price" />
+              <div class="price-field">
+                <span aria-hidden="true">$</span>
+                <input id="btc-number" type="number" aria-label="Bitcoin settlement price" />
+              </div>
+            </div>
+            <div class="breakdown" id="breakdown"></div>
+            <svg id="chart" viewBox="0 0 720 280" role="img" aria-label="Payoff chart"></svg>
+            <p class="chart-note" id="chart-note">
+              The line breaks at the Kalshi settlement. Option value is intrinsic only. GBTC is Bitcoin times the share ratio from this refresh.
+            </p>
+          </section>
+        </div>
+      </section>
+
+      <section class="flow-section" aria-labelledby="ladder-title">
+        <div class="section-head">
+          <div>
+            <p class="step">Step 3</p>
+            <h2 class="section-title" id="ladder-title">Compare every quote</h2>
+          </div>
+          <p class="section-hint">Optional. Open the ladder and pick any row to load it into the ticket.</p>
+        </div>
+        <details class="card ladder-card">
+          <summary>
+            <div>
+              <p class="kicker" id="ladder-kicker">Friday ladder</p>
+              <p class="summary-title">All quotes for this strategy</p>
+            </div>
+            <span class="summary-action" aria-hidden="true">
+              <span class="when-closed">Show ladder</span>
+              <span class="when-open">Hide ladder</span>
+            </span>
+          </summary>
+          <div class="ladder" id="ladder"></div>
+        </details>
       </section>
       <p class="status" id="status"></p>
     </main>

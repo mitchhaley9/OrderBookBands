@@ -265,10 +265,12 @@ function renderStrategies() {
     const item = state.board.strategies[id];
     if (!item) return "";
     return `
-      <button type="button" data-strategy="${esc(id)}" aria-pressed="${id === state.strategy}">
-        <strong>${esc(item.name)}</strong>
-        <span>${esc(item.blurb)}</span>
-        <em class="${cls(item.rows.find((row) => row.id === item.recommendedId)?.package?.spotPnl)}">${esc(item.preview)}</em>
+      <button class="strategy-card" type="button" data-strategy="${esc(id)}" aria-pressed="${id === state.strategy}">
+        <span class="strategy-top">
+          <strong>${esc(item.name)}</strong>
+          <em class="${cls(item.rows.find((row) => row.id === item.recommendedId)?.package?.spotPnl)}">${esc(item.preview)}</em>
+        </span>
+        <span class="strategy-blurb">${esc(item.blurb)}</span>
       </button>
     `;
   }).join("");
@@ -291,10 +293,13 @@ function renderStrategies() {
 function renderEvents() {
   const { events, event } = state.board;
   const host = $("events");
+  const row = $("event-row");
   if (!events || events.length < 2) {
     host.innerHTML = "";
+    if (row) row.hidden = true;
     return;
   }
+  if (row) row.hidden = false;
   host.innerHTML = events.map((item) => `
     <button type="button" data-event="${esc(item.ticker)}" aria-pressed="${item.ticker === event.ticker}">
       ${esc(item.subtitle || item.title)}
@@ -318,7 +323,7 @@ function orderLines(pack) {
       return `
         <div class="order">
           <b>Buy 1</b>
-          <div>
+          <div class="order-detail">
             <div>GBTC ${esc(expiry)} ${money(leg.strike)} ${esc(leg.right)}</div>
             <small class="mono">${esc(leg.symbol)}</small>
           </div>
@@ -329,7 +334,7 @@ function orderLines(pack) {
     return `
       <div class="order">
         <b>Buy ${contracts(leg.contracts)}</b>
-        <div>
+        <div class="order-detail">
           <div>Kalshi ${esc(leg.side.toUpperCase())} · ${esc(leg.label)}</div>
           <small>${leg.size != null && leg.size < leg.contracts ? `Top of book shows ${contracts(leg.size)}` : "Ask size covers this order"}</small>
         </div>
@@ -345,12 +350,20 @@ function renderTicket() {
   const pack = activePackage(row);
   const ticket = $("ticket");
   if (!current) return;
+  const emptyHead = (title) => `
+    <div class="panel-head">
+      <div>
+        <p class="label">Order ticket</p>
+        <p class="kicker">${esc(title)}</p>
+      </div>
+    </div>
+  `;
   if (state.board.optionsError && current.id !== "range" && !pack) {
-    ticket.innerHTML = `<p class="kicker">${esc(current.name)}</p><p class="empty">${esc(state.board.optionsError)}</p>`;
+    ticket.innerHTML = `${emptyHead(current.name)}<p class="empty">${esc(state.board.optionsError)}</p>`;
     return;
   }
   if (!pack) {
-    ticket.innerHTML = `<p class="kicker">${esc(current.name)}</p><p class="empty">No quote in this strategy is profitable on these books.</p>`;
+    ticket.innerHTML = `${emptyHead(current.name)}<p class="empty">No quote in this strategy is profitable on these books.</p>`;
     return;
   }
 
@@ -382,11 +395,23 @@ function renderTicket() {
       : "";
 
   ticket.innerHTML = `
-    <p class="kicker">${esc(kicker)}</p>
+    <div class="panel-head">
+      <div>
+        <p class="label">Order ticket</p>
+        <p class="kicker">${esc(kicker)}</p>
+      </div>
+      ${recommended ? `<span class="tag">Recommended</span>` : ""}
+    </div>
     ${warning}
-    <div class="orders">${orderLines(pack)}</div>
-    <div class="metrics">${metrics}</div>
-    <p class="symbol">${esc(pack.story)}</p>
+    <div class="ticket-block">
+      <p class="mini-label">What you buy</p>
+      <div class="orders">${orderLines(pack)}</div>
+    </div>
+    <div class="ticket-block">
+      <p class="mini-label">What you get</p>
+      <div class="metrics">${metrics}</div>
+    </div>
+    <p class="story">${esc(pack.story)}</p>
     ${alt}
   `;
 
@@ -545,8 +570,8 @@ function drawChart(marker) {
   for (let i = 0; i <= yTicks; i += 1) {
     const value = minY + ((maxY - minY) * i) / yTicks;
     const y = yOf(value);
-    grid += `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="rgba(232,237,245,0.08)" />
-      <text x="${left - 8}" y="${y + 4}" fill="#93a0b5" font-size="11" text-anchor="end" font-family="ui-monospace, monospace">${esc(money(value, 0))}</text>`;
+    grid += `<line class="chart-grid" x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" />
+      <text class="chart-label" x="${left - 8}" y="${y + 4}" text-anchor="end">${esc(money(value, 0))}</text>`;
   }
 
   const ticks = [bounds.min, ...floors, bounds.max].filter((tick, index, list) => {
@@ -557,24 +582,24 @@ function drawChart(marker) {
   let axis = "";
   for (const tick of ticks) {
     const label = tick >= 10000 ? `$${Math.round(tick / 1000)}k` : money(tick, 0);
-    axis += `<text x="${xOf(tick)}" y="${height - 8}" fill="#93a0b5" font-size="11" text-anchor="middle" font-family="ui-monospace, monospace">${esc(label)}</text>`;
+    axis += `<text class="chart-label" x="${xOf(tick)}" y="${height - 8}" text-anchor="middle">${esc(label)}</text>`;
   }
 
   const lines = floors.map((floor) => {
     const x = xOf(floor);
-    return `<line x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" stroke="#e2b657" stroke-dasharray="4 4" />`;
+    return `<line class="chart-floor" x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" />`;
   }).join("");
-  const paths = groups.map((group) => `<polyline points="${pathOf(group)}" fill="none" stroke="#d7e0ea" stroke-width="2" />`).join("");
+  const paths = groups.map((group) => `<polyline class="chart-line" points="${pathOf(group)}" />`).join("");
   const markerX = xOf(Math.min(bounds.max, Math.max(bounds.min, marker.btc)));
   const markerY = yOf(marker.pnl);
   const stroke = marker.pnl >= 0 ? "#5dcaa5" : "#f07178";
 
   svg.innerHTML = `
     ${grid}
-    <line x1="${left}" y1="${yOf(0)}" x2="${width - right}" y2="${yOf(0)}" stroke="rgba(232,237,245,0.35)" />
+    <line class="chart-zero" x1="${left}" y1="${yOf(0)}" x2="${width - right}" y2="${yOf(0)}" />
     ${lines}
     ${paths}
-    <line x1="${markerX}" y1="${top}" x2="${markerX}" y2="${height - bottom}" stroke="${stroke}" stroke-opacity="0.8" />
+    <line class="chart-marker" x1="${markerX}" y1="${top}" x2="${markerX}" y2="${height - bottom}" stroke="${stroke}" />
     <circle cx="${markerX}" cy="${markerY}" r="4.5" fill="${stroke}" />
     ${axis}
   `;
@@ -663,6 +688,9 @@ function renderBoard() {
   $("countdown").textContent = countdown(board.event.closeTime);
   if (!board.strategies[state.strategy]) state.strategy = "range";
   renderStats();
+  const spotRound = Math.round(board.btc / 1000) * 1000;
+  $("forecast-low").placeholder = String(Math.max(1000, spotRound - 2000));
+  $("forecast-high").placeholder = String(spotRound + 2000);
   renderStrategies();
   syncForecast();
   renderEvents();
