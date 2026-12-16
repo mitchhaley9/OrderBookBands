@@ -186,8 +186,16 @@ function kalshiWins(leg, btc) {
   return leg.side === "no" ? btc <= leg.floorStrike : btc > leg.floorStrike;
 }
 
-function sliderBounds() {
-  return { min: 60000, max: 100000 };
+function sliderBounds(rows, board) {
+  const floors = rows.flatMap((row) => floorsOf(row.package)).filter((n) => n > 0);
+  const minFloor = floors.length ? Math.min(...floors) : board.btc;
+  const maxFloor = floors.length ? Math.max(...floors) : board.btc;
+  const min = Math.min(board.btc * 0.5, minFloor * 0.85);
+  const max = Math.max(board.btc * 1.35, maxFloor * 1.15);
+  return {
+    min: Math.max(1000, Math.floor(min / 1000) * 1000),
+    max: Math.ceil(max / 1000) * 1000,
+  };
 }
 
 function pnlAt(btc, pack, board) {
@@ -614,7 +622,7 @@ function updateScenario() {
   const number = $("btc-number");
   if (!board || !slider || !number) return;
 
-  const key = `${board.event.ticker}:${state.strategy}`;
+  const key = `${board.event.ticker}:${state.strategy}:${Math.round(board.btc)}`;
   if (!state.bounds || state.bounds.key !== key) {
     state.bounds = { ...sliderBounds(current?.rows ?? [], board), key };
   }
