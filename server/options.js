@@ -65,11 +65,41 @@ async function nasdaqLastSale(symbol) {
   return price;
 }
 
+const CBOE = "https://www-api.cboe.com/delayed_quote/api/v2";
+
+async function cboeJson(path) {
+  const response = await fetch(`${CBOE}/${path}`, {
+    headers: BROWSER,
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) {
+    throw new Error(`Cboe responded ${response.status}`);
+  }
+  const payload = await response.json();
+  if (!payload.success) {
+    throw new Error(payload.error || "Cboe returned an error");
+  }
+  return payload;
+}
+
+async function cboeGbtcSpot() {
+  const payload = await cboeJson("quote/GBTC");
+  const price = parseMoney(payload.data?.current_price) ?? parseMoney(payload.data?.close);
+  if (!(price > 0)) {
+    throw new Error("Cboe returned no price for GBTC");
+  }
+  return price;
+}
+
 export async function loadGbtcSpot() {
   try {
-    return await yahooPrice("GBTC");
+    return await cboeGbtcSpot();
   } catch {
-    return nasdaqLastSale("GBTC");
+    try {
+      return await yahooPrice("GBTC");
+    } catch {
+      return nasdaqLastSale("GBTC");
+    }
   }
 }
 
@@ -91,50 +121,48 @@ export async function loadBitcoin() {
   }
 }
 
+function parseCboeOption(symbol) {
+  const match = /^GBTC(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(String(symbol || ""));
+  if (!match) return null;
+  return {
+    expiration: `20${match[1]}-${match[2]}-${match[3]}`,
+    right: match[4],
+    strike: Number(match[5]) / 1000,
+  };
+}
+
 export async function loadGbtcChain(expiration) {
-  const url = new URL("https://api.nasdaq.com/api/quote/GBTC/option-chain");
-  url.searchParams.set("assetclass", "etf");
-  url.searchParams.set("limit", "500");
-  url.searchParams.set("fromdate", expiration);
-  url.searchParams.set("todate", expiration);
-  url.searchParams.set("excode", "oprac");
-  url.searchParams.set("callput", "callput");
-  url.searchParams.set("money", "all");
-  url.searchParams.set("type", "all");
-
-  const response = await fetch(url, {
-    headers: BROWSER,
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!response.ok) {
-    throw new Error(`Nasdaq option chain responded ${response.status}`);
+  const payload = await cboeJson("options/GBTC");
+  const byStrike = new Map();
+  for (const row of payload.data?.options ?? []) {
+    const parsed = parseCboeOption(row.option);
+    if (!parsed || parsed.expiration !== expiration) continue;
+    const option = byStrike.get(parsed.strike) ?? {
+      strike: parsed.strike,
+      callBid: null,
+      callAsk: null,
+      putBid: null,
+      putAsk: null,
+    };
+    const bid = parseMoney(row.bid);
+    const ask = parseMoney(row.ask);
+    if (parsed.right === "C") {
+      option.callBid = bid;
+      option.callAsk = ask;
+    } else {
+      option.putBid = bid;
+      option.putAsk = ask;
+    }
+    byStrike.set(parsed.strike, option);
   }
-  const payload = await response.json();
-  const data = payload.data;
-  if (!data?.table?.rows) {
-    throw new Error("Nasdaq returned no GBTC option chain");
-  }
-
-  const options = [];
-  for (const row of data.table.rows) {
-    const strike = parseMoney(row.strike);
-    if (strike == null) continue;
-    options.push({
-      strike,
-      callBid: parseMoney(row.c_Bid),
-      callAsk: parseMoney(row.c_Ask),
-      putBid: parseMoney(row.p_Bid),
-      putAsk: parseMoney(row.p_Ask),
-    });
-  }
+  const options = [...byStrike.values()].sort((a, b) => a.strike - b.strike);
   if (!options.length) {
     throw new Error(`No GBTC options are listed for ${expiration}`);
   }
 
-  const lastMatch = String(data.lastTrade || "").match(/\$([0-9,]+\.?[0-9]*)/);
   return {
     expiration,
-    lastPrice: lastMatch ? parseMoney(lastMatch[1]) : null,
+    lastPrice: parseMoney(payload.data?.current_price) ?? parseMoney(payload.data?.close),
     options,
   };
 }

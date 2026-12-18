@@ -366,7 +366,7 @@ function renderTicket() {
       </div>
     </div>
   `;
-  if (state.board.optionsError && current.id !== "range" && !pack) {
+  if (state.board.optionsError && !usesForecast() && !pack) {
     ticket.innerHTML = `${emptyHead(current.name)}<p class="empty">${esc(state.board.optionsError)}</p>`;
     return;
   }
@@ -707,7 +707,7 @@ function renderBoard() {
     state.selected = current?.recommendedId || current?.rows[0]?.id || null;
     state.useAlternate = false;
   }
-  showBanner(board.optionsError && state.strategy !== "range" ? board.optionsError : "", true);
+  showBanner(board.optionsError && !usesForecast() ? board.optionsError : "", true);
   renderTicket();
   renderLadder();
   updateScenario();
