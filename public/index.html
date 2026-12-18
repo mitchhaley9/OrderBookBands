@@ -4,11 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0a0d12" />
-    <title>Bitcoin / GBTC hedge</title>
+    <title>Kalshi Strategy Lab</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
+    <div id="app"></div>
+    <template id="bitcoin-board-template">
     <main class="app">
+      <nav class="board-nav" aria-label="Breadcrumb">
+        <a class="back-link" href="/">← All strategies</a>
+        <span class="board-nav-brand">Kalshi Strategy Lab</span>
+      </nav>
       <header class="top">
         <div class="intro">
           <div class="topline">
@@ -137,6 +143,7 @@
       </section>
       <p class="status" id="status"></p>
     </main>
+    </template>
     <script src="/app.js" type="module"></script>
   </body>
 </html>

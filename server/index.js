@@ -23,7 +23,8 @@ function sendJson(res, status, body) {
 }
 
 async function serveStatic(res, pathname) {
-  const requested = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const appPath = pathname === "/" || !path.extname(pathname);
+  const requested = appPath ? "index.html" : pathname.replace(/^\/+/, "");
   const filePath = path.normalize(path.join(publicDir, requested));
   if (!filePath.startsWith(publicDir)) {
     res.writeHead(403);
