@@ -16,6 +16,26 @@
   status = 200
 
 [[redirects]]
+  from = "/api/eoy"
+  to = "/.netlify/functions/eoy"
+  status = 200
+
+[[redirects]]
+  from = "/api/news"
+  to = "/.netlify/functions/news"
+  status = 200
+
+[[redirects]]
+  from = "/api/macro"
+  to = "/.netlify/functions/macro"
+  status = 200
+
+[[redirects]]
+  from = "/api/catalysts"
+  to = "/.netlify/functions/catalysts"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

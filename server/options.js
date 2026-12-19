@@ -166,14 +166,25 @@ export async function loadEthereum() {
 }
 
 function parseCboeOption(symbol, underlying) {
-  const match = /^([A-Z]+)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(String(symbol || ""));
-  if (!match || match[1] !== underlying) return null;
+  const text = String(symbol || "");
+  const match = new RegExp(`^[A-Z0-9]*?${underlying}(\\d{2})(\\d{2})(\\d{2})([CP])(\\d{8})$`).exec(text);
+  if (!match) return null;
   return {
-    expiration: `20${match[2]}-${match[3]}-${match[4]}`,
-    right: match[5],
-    strike: Number(match[6]) / 1000,
-    symbol,
+    expiration: `20${match[1]}-${match[2]}-${match[3]}`,
+    right: match[4],
+    strike: Number(match[5]) / 1000,
+    symbol: text,
   };
+}
+
+export async function listOptionExpirations(underlying) {
+  const payload = await cboeJson(`options/${encodeURIComponent(underlying)}`);
+  const expirations = new Set();
+  for (const row of payload.data?.options ?? []) {
+    const parsed = parseCboeOption(row.option, underlying);
+    if (parsed && !optionExpired(parsed.expiration)) expirations.add(parsed.expiration);
+  }
+  return [...expirations].sort();
 }
 
 function optionExpired(expiration) {

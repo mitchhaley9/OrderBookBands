@@ -102,57 +102,57 @@ export function mountHome(root) {
           depend on outside markets or forecasts, and are not covered by the hedged or structural checks above.
         </p>
         <div class="board-grid">
-          <article class="board-card board-card--experimental">
+          <a class="board-card board-card--experimental board-card--experimental-live" href="/eoy-buckets">
             <div class="board-card-head">
               <span class="board-badge">EOY</span>
               <div class="board-meta">
-                <span class="status-badge status-experimental">Planned</span>
+                <span class="status-badge status-experimental">Live · Experimental</span>
                 <span>Seasonal lottery</span>
               </div>
             </div>
             <h2>Fee-free EOY range buckets</h2>
             <p>Buy end-of-year BTC or ETH range buckets. Kalshi’s fee multiplier is zero, but most buckets expire worthless.</p>
-            <span class="board-card-action">Experimental · not built</span>
-          </article>
+            <span class="board-card-action">Open EOY buckets <span aria-hidden="true">→</span></span>
+          </a>
 
-          <article class="board-card board-card--experimental">
+          <a class="board-card board-card--experimental board-card--experimental-live" href="/news-watcher">
             <div class="board-card-head">
               <span class="board-badge">NEWS</span>
               <div class="board-meta">
-                <span class="status-badge status-research">Research</span>
+                <span class="status-badge status-experimental">Live · Research</span>
                 <span>Alerts + judgment</span>
               </div>
             </div>
             <h2>News divergence watcher</h2>
             <p>Alert-only monitor for slow Kalshi repricing around scheduled news, RSS, and catalyst windows.</p>
-            <span class="board-card-action">Experimental · research only</span>
-          </article>
+            <span class="board-card-action">Open news watcher <span aria-hidden="true">→</span></span>
+          </a>
 
-          <article class="board-card board-card--experimental">
+          <a class="board-card board-card--experimental board-card--experimental-live" href="/macro-divergence">
             <div class="board-card-head">
               <span class="board-badge">MACRO</span>
               <div class="board-meta">
-                <span class="status-badge status-research">Research</span>
+                <span class="status-badge status-experimental">Live · Research</span>
                 <span>Macro + futures</span>
               </div>
             </div>
             <h2>Fed &amp; CPI divergence</h2>
             <p>Compare Kalshi rate and inflation bins with futures-implied expectations and macro benchmarks.</p>
-            <span class="board-card-action">Experimental · research only</span>
-          </article>
+            <span class="board-card-action">Open macro divergence <span aria-hidden="true">→</span></span>
+          </a>
 
-          <article class="board-card board-card--experimental">
+          <a class="board-card board-card--experimental board-card--experimental-live" href="/catalyst-options">
             <div class="board-card-head">
               <span class="board-badge">OPT</span>
               <div class="board-meta">
-                <span class="status-badge status-research">Research</span>
-                <span>VIX · sector · FDA · crypto</span>
+                <span class="status-badge status-experimental">Live · Gambling</span>
+                <span>Crypto · indices · macro</span>
               </div>
             </div>
             <h2>Directional catalyst options</h2>
             <p>Event-driven option tickets around Kalshi setups. High variance, IV bleed, and total-loss risk.</p>
-            <span class="board-card-action">Experimental · research only</span>
-          </article>
+            <span class="board-card-action">Open catalyst options <span aria-hidden="true">→</span></span>
+          </a>
         </div>
         <p class="home-foot home-foot--warn">
           Deliberately excluded from build plans: sub-10¢ longshots, KXMVE parlay combos, and cross-venue pairs.

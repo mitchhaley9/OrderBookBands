@@ -4,6 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardFor, explainFetchError } from "./board.js";
 import { scanKalshi } from "./scanner.js";
+import { loadEoyBuckets } from "./eoy.js";
+import { loadNewsWatcher } from "./news.js";
+import { loadMacroDivergence } from "./macro.js";
+import { loadCatalystOptions } from "./catalysts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "..", "public");
@@ -63,6 +67,38 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/api/scanner") {
     try {
       sendJson(res, 200, await scanKalshi());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/eoy") {
+    try {
+      sendJson(res, 200, await loadEoyBuckets(url.searchParams.get("asset") || "bitcoin"));
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/news") {
+    try {
+      sendJson(res, 200, await loadNewsWatcher());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/macro") {
+    try {
+      sendJson(res, 200, await loadMacroDivergence());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/catalysts") {
+    try {
+      sendJson(res, 200, await loadCatalystOptions());
     } catch (error) {
       sendJson(res, 502, { error: explainFetchError(error) });
     }

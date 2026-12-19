@@ -2,6 +2,10 @@ import { mountHome } from "./home.js";
 import { mountBitcoinBoard } from "./boards/bitcoin.js";
 import { mountScanner } from "./boards/scanner.js";
 import { mountHedgeBoard } from "./boards/hedge.js";
+import { mountEoyBuckets } from "./boards/eoy.js";
+import { mountNewsWatcher } from "./boards/news.js";
+import { mountMacroDivergence } from "./boards/macro.js";
+import { mountCatalystOptions } from "./boards/catalysts.js";
 
 const ETHEREUM = {
   asset: "ethereum",
@@ -88,6 +92,10 @@ const routes = new Map([
   ["/ethereum", { title: "Ethereum / ETHA hedge · Kalshi Strategy Lab", mount: (root) => mountHedgeBoard(root, ETHEREUM) }],
   ["/sp500", { title: "S&P 500 / SPY hedge · Kalshi Strategy Lab", mount: (root) => mountHedgeBoard(root, SP500) }],
   ["/nasdaq", { title: "Nasdaq-100 / QQQ hedge · Kalshi Strategy Lab", mount: (root) => mountHedgeBoard(root, NASDAQ) }],
+  ["/eoy-buckets", { title: "Fee-free EOY range buckets · Kalshi Strategy Lab", mount: mountEoyBuckets }],
+  ["/news-watcher", { title: "News divergence watcher · Kalshi Strategy Lab", mount: mountNewsWatcher }],
+  ["/macro-divergence", { title: "Fed & CPI divergence · Kalshi Strategy Lab", mount: mountMacroDivergence }],
+  ["/catalyst-options", { title: "Directional catalyst options · Kalshi Strategy Lab", mount: mountCatalystOptions }],
 ]);
 
 function normalizePath(pathname) {
