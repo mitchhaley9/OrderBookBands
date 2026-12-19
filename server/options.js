@@ -82,82 +82,158 @@ async function cboeJson(path) {
   return payload;
 }
 
-async function cboeGbtcSpot() {
-  const payload = await cboeJson("quote/GBTC");
+async function cboeSpot(symbol) {
+  const payload = await cboeJson(`quote/${encodeURIComponent(symbol)}`);
   const price = parseMoney(payload.data?.current_price) ?? parseMoney(payload.data?.close);
   if (!(price > 0)) {
-    throw new Error("Cboe returned no price for GBTC");
+    throw new Error(`Cboe returned no price for ${symbol}`);
   }
   return price;
 }
 
-export async function loadGbtcSpot() {
+async function stockAnalysisSpot(symbol) {
+  const response = await fetch(`https://stockanalysis.com/api/quotes/s/${encodeURIComponent(symbol)}`, {
+    headers: BROWSER,
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) {
+    throw new Error(`StockAnalysis responded ${response.status}`);
+  }
+  const payload = await response.json();
+  const price = parseMoney(payload.data?.p);
+  if (!(price > 0)) {
+    throw new Error(`StockAnalysis returned no price for ${symbol}`);
+  }
+  return price;
+}
+
+export async function loadEtfSpot(symbol) {
   try {
-    return await cboeGbtcSpot();
+    return await cboeSpot(symbol);
   } catch {
     try {
-      return await yahooPrice("GBTC");
+      return await stockAnalysisSpot(symbol);
     } catch {
-      return nasdaqLastSale("GBTC");
+      try {
+        return await yahooPrice(symbol);
+      } catch {
+        return nasdaqLastSale(symbol);
+      }
     }
+  }
+}
+
+export async function loadIndexSpot(symbol) {
+  try {
+    return await cboeSpot(symbol);
+  } catch {
+    return yahooPrice(`^${symbol}`);
+  }
+}
+
+export async function loadGbtcSpot() {
+  return loadEtfSpot("GBTC");
+}
+
+async function coinbaseSpot(pair) {
+  const response = await fetch(`https://api.coinbase.com/v2/prices/${pair}/spot`, {
+    headers: { accept: "application/json", "user-agent": BROWSER["user-agent"] },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) {
+    throw new Error(`${pair} price is unavailable`);
+  }
+  const data = await response.json();
+  const price = Number(data.data?.amount);
+  if (!(price > 0)) throw new Error(`${pair} price is unavailable`);
+  return price;
+}
+
+async function cryptoSpot(symbol, pair) {
+  try {
+    return { price: await coinbaseSpot(pair), source: "Coinbase" };
+  } catch {
+    return { price: await yahooPrice(pair), source: "Yahoo" };
   }
 }
 
 export async function loadBitcoin() {
-  try {
-    return { price: await yahooPrice("BTC-USD"), source: "Yahoo" };
-  } catch {
-    const response = await fetch("https://api.coinbase.com/v2/prices/BTC-USD/spot", {
-      headers: { accept: "application/json", "user-agent": BROWSER["user-agent"] },
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!response.ok) {
-      throw new Error("Bitcoin price is unavailable");
-    }
-    const data = await response.json();
-    const price = Number(data.data?.amount);
-    if (!(price > 0)) throw new Error("Bitcoin price is unavailable");
-    return { price, source: "Coinbase" };
-  }
+  return cryptoSpot("BTC", "BTC-USD");
 }
 
-function parseCboeOption(symbol) {
-  const match = /^GBTC(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(String(symbol || ""));
+export async function loadEthereum() {
+  return cryptoSpot("ETH", "ETH-USD");
+}
+
+function parseCboeOption(symbol, underlying) {
+  const text = String(symbol || "");
+  const match = new RegExp(`^[A-Z0-9]*?${underlying}(\\d{2})(\\d{2})(\\d{2})([CP])(\\d{8})$`).exec(text);
   if (!match) return null;
   return {
     expiration: `20${match[1]}-${match[2]}-${match[3]}`,
     right: match[4],
     strike: Number(match[5]) / 1000,
+    symbol: text,
   };
 }
 
-export async function loadGbtcChain(expiration) {
-  const payload = await cboeJson("options/GBTC");
+export async function listOptionExpirations(underlying) {
+  const payload = await cboeJson(`options/${encodeURIComponent(underlying)}`);
+  const expirations = new Set();
+  for (const row of payload.data?.options ?? []) {
+    const parsed = parseCboeOption(row.option, underlying);
+    if (parsed && !optionExpired(parsed.expiration)) expirations.add(parsed.expiration);
+  }
+  return [...expirations].sort();
+}
+
+function optionExpired(expiration) {
+  const now = new Date();
+  const today = newYorkDate(now.toISOString());
+  if (expiration < today) return true;
+  if (expiration > today) return false;
+  const hour = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+  return Number(hour) >= 16;
+}
+
+export async function loadOptionChain(underlying, expiration) {
+  if (optionExpired(expiration)) {
+    throw new Error(`Options for ${underlying} expired at 4:00pm ET on ${expiration}`);
+  }
+  const payload = await cboeJson(`options/${encodeURIComponent(underlying)}`);
   const byStrike = new Map();
   for (const row of payload.data?.options ?? []) {
-    const parsed = parseCboeOption(row.option);
+    const parsed = parseCboeOption(row.option, underlying);
     if (!parsed || parsed.expiration !== expiration) continue;
     const option = byStrike.get(parsed.strike) ?? {
       strike: parsed.strike,
       callBid: null,
       callAsk: null,
+      callSymbol: null,
       putBid: null,
       putAsk: null,
+      putSymbol: null,
     };
     const bid = parseMoney(row.bid);
     const ask = parseMoney(row.ask);
     if (parsed.right === "C") {
       option.callBid = bid;
       option.callAsk = ask;
+      option.callSymbol = row.option;
     } else {
       option.putBid = bid;
       option.putAsk = ask;
+      option.putSymbol = row.option;
     }
     byStrike.set(parsed.strike, option);
   }
   const options = [...byStrike.values()].sort((a, b) => a.strike - b.strike);
   if (!options.length) {
-    throw new Error(`No GBTC options are listed for ${expiration}`);
+    throw new Error(`No ${underlying} options are listed for ${expiration}`);
   }
 
   return {
@@ -165,4 +241,8 @@ export async function loadGbtcChain(expiration) {
     lastPrice: parseMoney(payload.data?.current_price) ?? parseMoney(payload.data?.close),
     options,
   };
+}
+
+export async function loadGbtcChain(expiration) {
+  return loadOptionChain("GBTC", expiration);
 }

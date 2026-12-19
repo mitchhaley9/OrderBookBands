@@ -3,6 +3,11 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardFor, explainFetchError } from "./board.js";
+import { scanKalshi } from "./scanner.js";
+import { loadEoyBuckets } from "./eoy.js";
+import { loadNewsWatcher } from "./news.js";
+import { loadMacroDivergence } from "./macro.js";
+import { loadCatalystOptions } from "./catalysts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "..", "public");
@@ -23,7 +28,8 @@ function sendJson(res, status, body) {
 }
 
 async function serveStatic(res, pathname) {
-  const requested = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+  const appPath = pathname === "/" || !path.extname(pathname);
+  const requested = appPath ? "index.html" : pathname.replace(/^\/+/, "");
   const filePath = path.normalize(path.join(publicDir, requested));
   if (!filePath.startsWith(publicDir)) {
     res.writeHead(403);
@@ -50,9 +56,49 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/api/board") {
     try {
-      const cadence = url.searchParams.get("cadence") === "daily" ? "daily" : "weekly";
-      const data = await boardFor(url.searchParams.get("event") || "", cadence);
+      const cadence = url.searchParams.get("cadence") || undefined;
+      const data = await boardFor(url.searchParams.get("event") || "", cadence, url.searchParams.get("asset") || "bitcoin");
       sendJson(res, 200, data);
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/scanner") {
+    try {
+      sendJson(res, 200, await scanKalshi());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/eoy") {
+    try {
+      sendJson(res, 200, await loadEoyBuckets(url.searchParams.get("asset") || "bitcoin"));
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/news") {
+    try {
+      sendJson(res, 200, await loadNewsWatcher());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/macro") {
+    try {
+      sendJson(res, 200, await loadMacroDivergence());
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/catalysts") {
+    try {
+      sendJson(res, 200, await loadCatalystOptions());
     } catch (error) {
       sendJson(res, 502, { error: explainFetchError(error) });
     }

@@ -27,6 +27,9 @@ function legWins(leg, btc) {
   if (leg.strikeType === "between") {
     return btc >= leg.floorStrike && btc <= leg.capStrike;
   }
+  if (leg.strikeType === "greater_or_equal") {
+    return leg.side === "yes" ? btc >= leg.floorStrike : btc < leg.floorStrike;
+  }
   if (leg.side === "yes") return btc > leg.floorStrike;
   return btc <= leg.floorStrike;
 }
@@ -65,7 +68,7 @@ function worstSample(legs, btcPerShare, totalDebit, spot) {
   return cents(worst);
 }
 
-function optionLeg({ right, strike, ask, bid, expiration }) {
+function optionLeg({ right, strike, ask, bid, expiration, symbol }) {
   return {
     kind: "option",
     right,
@@ -73,7 +76,7 @@ function optionLeg({ right, strike, ask, bid, expiration }) {
     ask,
     bid,
     contracts: 1,
-    symbol: occSymbol(expiration, right, strike),
+    symbol: symbol || occSymbol(expiration, right, strike),
     illiquid: !(bid > 0),
   };
 }
@@ -82,6 +85,7 @@ function kalshiLeg({ side, market, ask, contracts }) {
   return {
     kind: "kalshi",
     side,
+    strikeType: market.strikeType,
     floorStrike: market.floorStrike,
     label: market.label,
     ask,
@@ -115,7 +119,7 @@ function nearestAbove(markets, strike) {
   let best = null;
   let bestDiff = Infinity;
   for (const market of markets) {
-    if (market.strikeType !== "greater" || market.floorStrike == null) continue;
+    if (!["greater", "greater_or_equal"].includes(market.strikeType) || market.floorStrike == null) continue;
     const diff = Math.abs(market.floorStrike - strike);
     if (diff < bestDiff) {
       best = market;
@@ -125,10 +129,14 @@ function nearestAbove(markets, strike) {
   return bestDiff <= 1 ? best : null;
 }
 
-function buildBox({ markets, rangeMarkets, spot, feeMultiplier, rangeFeeMultiplier }) {
+function buildBox({ markets, rangeMarkets, spot, feeMultiplier, rangeFeeMultiplier, minBoxWidth, maxBoxRatio }) {
   const aboveFee = feeMultiplier ?? 1;
   const rangeFee = rangeFeeMultiplier ?? aboveFee;
-  const usable = markets.filter((market) => market.strikeType === "greater" && tradable(market.yesAsk) && tradable(market.noAsk));
+  const minWidth = minBoxWidth ?? 1000;
+  const maxWidth = maxBoxRatio != null ? spot * maxBoxRatio : spot * 0.12;
+  const usable = markets.filter(
+    (market) => ["greater", "greater_or_equal"].includes(market.strikeType) && tradable(market.yesAsk) && tradable(market.noAsk),
+  );
   const lows = usable.filter((market) => market.floorStrike < spot);
   const highs = usable.filter((market) => market.floorStrike > spot);
   const buckets = (rangeMarkets ?? []).filter((market) => market.strikeType === "between" && tradable(market.yesAsk));
@@ -138,7 +146,7 @@ function buildBox({ markets, rangeMarkets, spot, feeMultiplier, rangeFeeMultipli
   for (const low of lows) {
     for (const high of highs) {
       const width = high.floorStrike - low.floorStrike;
-      if (width < 1000 || width > spot * 0.12) continue;
+      if (width < minWidth || width > maxWidth) continue;
       const insideBuckets = buckets.filter((bucket) => bucket.floorStrike > low.floorStrike && bucket.capStrike <= high.floorStrike);
       if (!insideBuckets.length) continue;
       const unit = low.yesAsk + high.noAsk + insideBuckets.reduce((sum, bucket) => sum + bucket.yesAsk, 0);
@@ -170,8 +178,18 @@ function buildBox({ markets, rangeMarkets, spot, feeMultiplier, rangeFeeMultipli
         + insideBuckets.reduce((sum, bucket) => sum + kalshiFee(contracts, bucket.yesAsk, rangeFee), 0),
       );
       const totalDebit = cents(contracts * unit + fee);
-      const leaveLow = settle(low.floorStrike, legs, 1, totalDebit);
-      const leaveHigh = settle(high.floorStrike + 1, legs, 1, totalDebit);
+      const leaveLow = settle(
+        low.strikeType === "greater_or_equal" ? low.floorStrike - 0.01 : low.floorStrike,
+        legs,
+        1,
+        totalDebit,
+      );
+      const leaveHigh = settle(
+        high.strikeType === "greater_or_equal" ? high.floorStrike : high.floorStrike + 1,
+        legs,
+        1,
+        totalDebit,
+      );
       const leave = cents(Math.min(leaveLow, leaveHigh));
       let stay = Infinity;
       let hit = -Infinity;
@@ -235,12 +253,14 @@ function dollars(value) {
   return Math.round(value).toLocaleString("en-US");
 }
 
-function buildRange({ markets, spot, feeMultiplier, daily }) {
+function buildRange(input) {
+  const { markets, spot, feeMultiplier, daily } = input;
+  const asset = input.asset ?? { name: "Bitcoin", share: "GBTC" };
   const usable = markets.filter((market) => tradable(market.yesAsk) && tradable(market.noAsk));
   const lows = usable.filter((market) => market.floorStrike < spot);
   const highs = usable.filter((market) => market.floorStrike > spot);
-  const minWidth = 1000;
-  const cushion = Math.max(2000, spot * 0.025);
+  const minWidth = input.minBandWidth ?? 1000;
+  const cushion = Math.max(input.minCushion ?? 2000, spot * (input.cushionPct ?? 0.025));
   const bands = [];
 
   for (const low of lows) {
@@ -282,9 +302,12 @@ function buildRange({ markets, spot, feeMultiplier, daily }) {
           spotPnl: inside,
           covered: outside >= -0.005,
           summary: `1 YES ${lowName} + 1 NO ${highName}`,
-          story: daily
-            ? "Both contracts pay if the 5pm settlement stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise."
-            : "Both contracts pay if Friday’s print stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise.",
+          story: input.rangeStory
+            ?? (asset.name === "Bitcoin"
+              ? (daily
+                ? "Both contracts pay if the 5pm settlement stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise."
+                : "Both contracts pay if Friday’s print stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs Bitcoin to rise.")
+              : `Both contracts pay if the settlement stays inside the band. If it leaves, only one pays. The count spends about $500, so a flat finish shows up as dollars rather than cents. Nothing here needs ${asset.name} to rise.`),
           metrics: [
             { label: "If it stays inside", value: inside },
             { label: "If it leaves the band", value: outside },
@@ -306,8 +329,8 @@ function buildRange({ markets, spot, feeMultiplier, daily }) {
   return {
     id: "range",
     name: "Paid if it stays",
-    blurb: daily
-      ? "YES under today’s price and NO over it. Both pay when the 5pm settlement lands between them."
+    blurb: daily || asset.name !== "Bitcoin"
+      ? "YES under today’s price and NO over it. Both pay when the settlement lands between them."
       : "YES under today’s price and NO over it. Both pay when Friday lands between them.",
     stayLabel: "If it stays inside",
     layout: "band",
@@ -322,9 +345,11 @@ function buildRange({ markets, spot, feeMultiplier, daily }) {
 
 function buildCarry(direction, input) {
   const { markets, options, spot, btcPerShare, expiration, feeMultiplier } = input;
+  const asset = input.asset ?? { name: "Bitcoin", share: "GBTC" };
   const rally = direction === "rally";
-  const cushion = spot * 0.015;
-  const budget = 500;
+  const cushion = spot * (input.carryCushionPct ?? 0.015);
+  const budget = input.budget ?? 500;
+  const maxContracts = input.maxCarryContracts ?? 1500;
   const packs = [];
 
   for (const market of markets) {
@@ -344,15 +369,16 @@ function buildCarry(direction, input) {
       const optionDebit = 100 * optionAsk;
       const room = budget - optionDebit;
       if (!(room > ask)) continue;
-      let contracts = Math.min(1500, Math.floor(room / ask));
+      let contracts = Math.min(maxContracts, Math.floor(room / ask));
       const quotedSize = side === "yes" ? market.yesAskSize : market.yesBidSize;
       if (quotedSize != null && quotedSize >= 1) contracts = Math.min(contracts, Math.floor(quotedSize));
       if (contracts < 1) continue;
 
       const fee = kalshiFee(contracts, ask, feeMultiplier);
       const totalDebit = cents(optionDebit + contracts * ask + fee);
+      const optionSymbol = rally ? option.callSymbol : option.putSymbol;
       const legs = [
-        optionLeg({ right, strike: option.strike, ask: optionAsk, bid: optionBid, expiration }),
+        optionLeg({ right, strike: option.strike, ask: optionAsk, bid: optionBid, expiration, symbol: optionSymbol }),
         kalshiLeg({ side, market, ask, contracts }),
       ];
       const spotPnl = cents(settle(spot, legs, btcPerShare, totalDebit));
@@ -371,8 +397,8 @@ function buildCarry(direction, input) {
           covered: worstCase >= -0.005,
           summary: `1× ${option.strike} ${right} + ${contracts} ${side.toUpperCase()}`,
           story: rally
-            ? "The YES pays if Bitcoin stays above the line, even when the call expires. The call adds $100 per extra $1 of GBTC above its strike. Falling through the line can lose the debit."
-            : "The NO pays if Bitcoin stays below the line, even when the put expires. The put adds $100 per extra $1 of GBTC below its strike. Rallying through the line can lose the debit.",
+            ? `The YES pays if ${asset.name} stays above the line, even when the call expires. The call adds $100 per extra $1 of ${asset.share} above its strike. Falling through the line can lose the debit.`
+            : `The NO pays if ${asset.name} stays below the line, even when the put expires. The put adds $100 per extra $1 of ${asset.share} below its strike. Rallying through the line can lose the debit.`,
           metrics: [
             { label: rally ? "If it stays above the line" : "If it stays below the line", value: spotPnl },
             { label: rally ? "If it falls through" : "If it rallies through", value: worstCase },
@@ -406,8 +432,8 @@ function buildCarry(direction, input) {
     id: rally ? "rally" : "drop",
     name: rally ? "Stay or rally" : "Stay or drop",
     blurb: rally
-      ? "YES under today’s price, plus a call. Flat or up can pay. A drop through the line loses the debit."
-      : "NO over today’s price, plus a put. Flat or down can pay. A rally through the line loses the debit.",
+      ? `YES under today’s ${asset.name} price, plus a call. Flat or up can pay. A drop through the line loses the debit.`
+      : `NO over today’s ${asset.name} price, plus a put. Flat or down can pay. A rally through the line loses the debit.`,
     stayLabel: rally ? "If it stays up" : "If it stays down",
     layout: "market",
     rows: kept,
@@ -428,7 +454,10 @@ function preferCarry(current, next) {
 
 function buildHedge(direction, input) {
   const { markets, options, spot, btcPerShare, expiration, feeMultiplier } = input;
+  const asset = input.asset ?? { name: "Bitcoin", share: "GBTC" };
   const up = direction === "up";
+  const budget = input.budget ?? 500;
+  const maxContracts = input.maxHedgeContracts ?? 800;
   const packs = [];
 
   for (const market of markets) {
@@ -437,7 +466,9 @@ function buildHedge(direction, input) {
     const ask = up ? market.yesAsk : market.noAsk;
     const betHolds = up ? market.floorStrike < spot : market.floorStrike > spot;
     if (!betHolds || !tradable(ask)) continue;
-    const breakPrice = up ? market.floorStrike : market.floorStrike + 0.5;
+    const breakPrice = up
+      ? (market.strikeType === "greater_or_equal" ? market.floorStrike - 0.01 : market.floorStrike)
+      : (market.strikeType === "greater_or_equal" ? market.floorStrike : market.floorStrike + 0.5);
 
     for (const option of options) {
       const right = up ? "put" : "call";
@@ -447,37 +478,42 @@ function buildHedge(direction, input) {
       if (!(optionAsk > 0) || !protects) continue;
 
       const optionDebit = 100 * optionAsk;
+      const room = budget - optionDebit;
+      if (!(room > ask)) continue;
       const quotedSize = side === "yes" ? market.yesAskSize : market.yesBidSize;
-      const nakedCap = Math.min(800, Math.floor(500 / ask));
+      const nakedCap = Math.min(maxContracts, Math.floor(room / ask));
       let best = null;
       const limit = quotedSize != null && quotedSize >= 1 ? Math.min(nakedCap, Math.floor(quotedSize)) : nakedCap;
+      const optionSymbol = up ? option.putSymbol : option.callSymbol;
       for (let count = 1; count <= limit; count += Math.max(1, Math.floor(limit / 40))) {
         const fee = kalshiFee(count, ask, feeMultiplier);
         const totalDebit = cents(optionDebit + count * ask + fee);
         const legs = [
-          optionLeg({ right, strike: option.strike, ask: optionAsk, bid: optionBid, expiration }),
+          optionLeg({ right, strike: option.strike, ask: optionAsk, bid: optionBid, expiration, symbol: optionSymbol }),
           kalshiLeg({ side, market, ask, contracts: count }),
         ];
         const held = cents(settle(spot, legs, btcPerShare, totalDebit));
         const broke = cents(settle(breakPrice, legs, btcPerShare, totalDebit));
         const nakedBroke = cents(settle(breakPrice, [kalshiLeg({ side, market, ask, contracts: count })], btcPerShare, cents(count * ask + fee)));
         if (!(held > 0) || !(broke > nakedBroke + 0.5)) continue;
+        const worstCase = worstSample(legs, btcPerShare, totalDebit, spot);
         const pack = {
           legs,
           illiquid: !(optionBid > 0),
           sizeShort: sizeShort(legs),
           fee,
           totalDebit,
-          worstCase: broke,
+          worstCase,
           spotPnl: held,
-          covered: broke >= -0.005,
+          covered: worstCase >= -0.005,
           summary: `1× ${option.strike} ${right} protects ${count} ${side.toUpperCase()}`,
           story: up
-            ? "The YES is the bet. It pays if Bitcoin stays above the line. The put is only protection: it cuts the loss if price falls through, and it does not need to erase that loss. You still profit if the bet holds."
-            : "The NO is the bet. It pays if Bitcoin stays below the line. The call is only protection: it cuts the loss if price rallies through, and it does not need to erase that loss. You still profit if the bet holds.",
+            ? `The YES is the bet. It pays if ${asset.name} stays above the line. The put is only protection: it cuts the loss if price falls through, and it does not need to erase that loss. You still profit if the bet holds.`
+            : `The NO is the bet. It pays if ${asset.name} stays below the line. The call is only protection: it cuts the loss if price rallies through, and it does not need to erase that loss. You still profit if the bet holds.`,
           metrics: [
             { label: "If the bet holds", value: held },
             { label: "If the line breaks", value: broke },
+            { label: "Severe adverse move", value: worstCase },
             { label: "All-in debit", value: totalDebit },
             { label: "Taker fee", value: fee },
           ],
@@ -512,8 +548,8 @@ function buildHedge(direction, input) {
     id: up ? "hedgeup" : "hedgedown",
     name: up ? "Hedged up" : "Hedged down",
     blurb: up
-      ? "Bet YES that Bitcoin stays above a line. A put trims the loss if it falls through. You still profit if the bet holds."
-      : "Bet NO that Bitcoin stays below a line. A call trims the loss if it rallies through. You still profit if the bet holds.",
+      ? `Bet YES that ${asset.name} stays above a line. A put trims the loss if it falls through. You still profit if the bet holds.`
+      : `Bet NO that ${asset.name} stays below a line. A call trims the loss if it rallies through. You still profit if the bet holds.`,
     stayLabel: "If the bet holds",
     layout: "market",
     rows: kept,
@@ -572,7 +608,7 @@ export function buildStrategies(input) {
   const strategies = [
     buildRange(input),
     ...optionStrategies,
-    buildBox(input),
+    ...(input.includeBox === false ? [] : [buildBox(input)]),
   ];
   return Object.fromEntries(strategies.map((strategy) => [strategy.id, strategy]));
 }
