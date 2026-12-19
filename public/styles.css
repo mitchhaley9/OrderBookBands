@@ -1652,3 +1652,61 @@ th.num { text-align: right; }
   .scanner-summary { grid-template-columns: minmax(0, 1fr); }
   .scanner-stat + .scanner-stat { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* Experimental & gambling */
+
+.home-section--experimental {
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+.step--warn { color: var(--amber); }
+
+.home-risk {
+  max-width: 86ch;
+  margin: -2px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(230, 184, 92, 0.25);
+  border-radius: var(--radius-md);
+  background: rgba(230, 184, 92, 0.08);
+  color: #f0d7a0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.board-card--experimental {
+  border-style: dashed;
+  border-color: rgba(230, 184, 92, 0.28);
+  background:
+    linear-gradient(135deg, rgba(230, 184, 92, 0.05), transparent 55%),
+    var(--surface);
+}
+
+.board-card--experimental .board-badge {
+  border-color: rgba(230, 184, 92, 0.25);
+  background: rgba(230, 184, 92, 0.08);
+  color: var(--amber);
+}
+
+.status-experimental {
+  border: 1px solid rgba(230, 184, 92, 0.25);
+  background: rgba(230, 184, 92, 0.1);
+  color: var(--amber);
+}
+
+.status-research {
+  border: 1px solid var(--line);
+  background: rgba(226, 234, 246, 0.05);
+  color: var(--muted);
+}
+
+.board-card--experimental .board-card-action {
+  color: var(--amber);
+  font-size: 12px;
+}
+
+.home-foot--warn {
+  margin-top: 10px;
+  color: var(--muted);
+  line-height: 1.5;
+}

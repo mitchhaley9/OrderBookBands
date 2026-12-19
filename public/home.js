@@ -91,6 +91,74 @@ export function mountHome(root) {
           <span class="board-card-action">Open scanner <span aria-hidden="true">→</span></span>
         </a>
       </section>
+
+      <section class="home-section home-section--experimental" aria-labelledby="experimental-title">
+        <div class="home-section-head">
+          <p class="step step--warn">Experimental &amp; Gambling</p>
+          <h2 class="section-title" id="experimental-title">High risk · not arbitrage</h2>
+        </div>
+        <p class="home-risk">
+          These ideas are directional, model-driven, or lottery-like. They can lose the entire ticket,
+          depend on outside markets or forecasts, and are not covered by the hedged or structural checks above.
+        </p>
+        <div class="board-grid">
+          <article class="board-card board-card--experimental">
+            <div class="board-card-head">
+              <span class="board-badge">EOY</span>
+              <div class="board-meta">
+                <span class="status-badge status-experimental">Planned</span>
+                <span>Seasonal lottery</span>
+              </div>
+            </div>
+            <h2>Fee-free EOY range buckets</h2>
+            <p>Buy end-of-year BTC or ETH range buckets. Kalshi’s fee multiplier is zero, but most buckets expire worthless.</p>
+            <span class="board-card-action">Experimental · not built</span>
+          </article>
+
+          <article class="board-card board-card--experimental">
+            <div class="board-card-head">
+              <span class="board-badge">NEWS</span>
+              <div class="board-meta">
+                <span class="status-badge status-research">Research</span>
+                <span>Alerts + judgment</span>
+              </div>
+            </div>
+            <h2>News divergence watcher</h2>
+            <p>Alert-only monitor for slow Kalshi repricing around scheduled news, RSS, and catalyst windows.</p>
+            <span class="board-card-action">Experimental · research only</span>
+          </article>
+
+          <article class="board-card board-card--experimental">
+            <div class="board-card-head">
+              <span class="board-badge">MACRO</span>
+              <div class="board-meta">
+                <span class="status-badge status-research">Research</span>
+                <span>Macro + futures</span>
+              </div>
+            </div>
+            <h2>Fed &amp; CPI divergence</h2>
+            <p>Compare Kalshi rate and inflation bins with futures-implied expectations and macro benchmarks.</p>
+            <span class="board-card-action">Experimental · research only</span>
+          </article>
+
+          <article class="board-card board-card--experimental">
+            <div class="board-card-head">
+              <span class="board-badge">OPT</span>
+              <div class="board-meta">
+                <span class="status-badge status-research">Research</span>
+                <span>VIX · sector · FDA · crypto</span>
+              </div>
+            </div>
+            <h2>Directional catalyst options</h2>
+            <p>Event-driven option tickets around Kalshi setups. High variance, IV bleed, and total-loss risk.</p>
+            <span class="board-card-action">Experimental · research only</span>
+          </article>
+        </div>
+        <p class="home-foot home-foot--warn">
+          Deliberately excluded from build plans: sub-10¢ longshots, KXMVE parlay combos, and cross-venue pairs.
+          The evidence currently argues against deploying them.
+        </p>
+      </section>
     </main>
   `;
 }
