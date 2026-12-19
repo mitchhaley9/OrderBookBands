@@ -106,6 +106,9 @@ function filtered(items) {
 function renderTabs() {
   const host = $("scanner-tabs");
   if (!host) return;
+  const restoreCategory = document.activeElement?.closest?.("#scanner-tabs")
+    ? document.activeElement.dataset.category
+    : null;
   const options = [{ id: "all", label: "All" }, ...CATEGORIES.map((category) => ({ id: category, label: category }))];
   host.innerHTML = options
     .map((option) => `
@@ -120,6 +123,9 @@ function renderTabs() {
       renderAll();
     });
   });
+  if (restoreCategory) {
+    [...host.querySelectorAll("button")].find((button) => button.dataset.category === restoreCategory)?.focus();
+  }
 }
 
 function renderSummary() {
@@ -129,7 +135,7 @@ function renderSummary() {
   $("scanner-summary").innerHTML = `
     <div class="scanner-stat"><span>Markets scanned</span><strong>${data.counts.markets.toLocaleString("en-US")}</strong></div>
     <div class="scanner-stat"><span>Events</span><strong>${data.counts.events.toLocaleString("en-US")}</strong></div>
-    <div class="scanner-stat"><span>Live edges</span><strong class="${data.opportunities.length ? "pos" : ""}">${data.opportunities.length}</strong></div>
+    <div class="scanner-stat"><span>Live edges</span><strong class="${data.counts.opportunities ? "pos" : ""}">${data.counts.opportunities ?? data.opportunities.length}</strong></div>
     <div class="scanner-stat"><span>Closest edge</span><strong class="${closest ? (closest.profit > 0 ? "pos" : "neg") : ""}">${closest ? money(closest.profit) : "—"}</strong></div>
   `;
 }

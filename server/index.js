@@ -52,7 +52,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/api/board") {
     try {
-      const cadence = url.searchParams.get("cadence") || "weekly";
+      const cadence = url.searchParams.get("cadence") || undefined;
       const data = await boardFor(url.searchParams.get("event") || "", cadence, url.searchParams.get("asset") || "bitcoin");
       sendJson(res, 200, data);
     } catch (error) {

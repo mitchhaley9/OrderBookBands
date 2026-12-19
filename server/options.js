@@ -176,7 +176,23 @@ function parseCboeOption(symbol, underlying) {
   };
 }
 
+function optionExpired(expiration) {
+  const now = new Date();
+  const today = newYorkDate(now.toISOString());
+  if (expiration < today) return true;
+  if (expiration > today) return false;
+  const hour = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+  return Number(hour) >= 16;
+}
+
 export async function loadOptionChain(underlying, expiration) {
+  if (optionExpired(expiration)) {
+    throw new Error(`Options for ${underlying} expired at 4:00pm ET on ${expiration}`);
+  }
   const payload = await cboeJson(`options/${encodeURIComponent(underlying)}`);
   const byStrike = new Map();
   for (const row of payload.data?.options ?? []) {

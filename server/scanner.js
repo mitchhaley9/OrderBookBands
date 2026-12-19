@@ -329,7 +329,7 @@ async function loadAll() {
       .filter(Boolean)
       .sort((a, b) => b.profit - a.profit);
     for (const candidate of candidates) {
-      const executable = candidate.profit > 0.004 && (candidate.maxContracts == null || candidate.maxContracts >= 1);
+      const executable = candidate.profit > 0.004 && candidate.maxContracts != null && candidate.maxContracts >= 1;
       if (executable) opportunities.push(candidate);
       else if (candidate.profit > -0.04) nearMisses.push(candidate);
     }

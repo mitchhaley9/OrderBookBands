@@ -85,6 +85,7 @@ function kalshiLeg({ side, market, ask, contracts }) {
   return {
     kind: "kalshi",
     side,
+    strikeType: market.strikeType,
     floorStrike: market.floorStrike,
     label: market.label,
     ask,
@@ -177,8 +178,18 @@ function buildBox({ markets, rangeMarkets, spot, feeMultiplier, rangeFeeMultipli
         + insideBuckets.reduce((sum, bucket) => sum + kalshiFee(contracts, bucket.yesAsk, rangeFee), 0),
       );
       const totalDebit = cents(contracts * unit + fee);
-      const leaveLow = settle(low.floorStrike, legs, 1, totalDebit);
-      const leaveHigh = settle(high.floorStrike + 1, legs, 1, totalDebit);
+      const leaveLow = settle(
+        low.strikeType === "greater_or_equal" ? low.floorStrike - 0.01 : low.floorStrike,
+        legs,
+        1,
+        totalDebit,
+      );
+      const leaveHigh = settle(
+        high.strikeType === "greater_or_equal" ? high.floorStrike : high.floorStrike + 1,
+        legs,
+        1,
+        totalDebit,
+      );
       const leave = cents(Math.min(leaveLow, leaveHigh));
       let stay = Infinity;
       let hit = -Infinity;
@@ -455,7 +466,9 @@ function buildHedge(direction, input) {
     const ask = up ? market.yesAsk : market.noAsk;
     const betHolds = up ? market.floorStrike < spot : market.floorStrike > spot;
     if (!betHolds || !tradable(ask)) continue;
-    const breakPrice = up ? market.floorStrike : market.floorStrike + 0.5;
+    const breakPrice = up
+      ? (market.strikeType === "greater_or_equal" ? market.floorStrike - 0.01 : market.floorStrike)
+      : (market.strikeType === "greater_or_equal" ? market.floorStrike : market.floorStrike + 0.5);
 
     for (const option of options) {
       const right = up ? "put" : "call";
@@ -465,8 +478,10 @@ function buildHedge(direction, input) {
       if (!(optionAsk > 0) || !protects) continue;
 
       const optionDebit = 100 * optionAsk;
+      const room = budget - optionDebit;
+      if (!(room > ask)) continue;
       const quotedSize = side === "yes" ? market.yesAskSize : market.yesBidSize;
-      const nakedCap = Math.min(maxContracts, Math.floor(budget / ask));
+      const nakedCap = Math.min(maxContracts, Math.floor(room / ask));
       let best = null;
       const limit = quotedSize != null && quotedSize >= 1 ? Math.min(nakedCap, Math.floor(quotedSize)) : nakedCap;
       const optionSymbol = up ? option.putSymbol : option.callSymbol;
@@ -481,15 +496,16 @@ function buildHedge(direction, input) {
         const broke = cents(settle(breakPrice, legs, btcPerShare, totalDebit));
         const nakedBroke = cents(settle(breakPrice, [kalshiLeg({ side, market, ask, contracts: count })], btcPerShare, cents(count * ask + fee)));
         if (!(held > 0) || !(broke > nakedBroke + 0.5)) continue;
+        const worstCase = worstSample(legs, btcPerShare, totalDebit, spot);
         const pack = {
           legs,
           illiquid: !(optionBid > 0),
           sizeShort: sizeShort(legs),
           fee,
           totalDebit,
-          worstCase: broke,
+          worstCase,
           spotPnl: held,
-          covered: broke >= -0.005,
+          covered: worstCase >= -0.005,
           summary: `1× ${option.strike} ${right} protects ${count} ${side.toUpperCase()}`,
           story: up
             ? `The YES is the bet. It pays if ${asset.name} stays above the line. The put is only protection: it cuts the loss if price falls through, and it does not need to erase that loss. You still profit if the bet holds.`
@@ -497,6 +513,7 @@ function buildHedge(direction, input) {
           metrics: [
             { label: "If the bet holds", value: held },
             { label: "If the line breaks", value: broke },
+            { label: "Severe adverse move", value: worstCase },
             { label: "All-in debit", value: totalDebit },
             { label: "Taker fee", value: fee },
           ],

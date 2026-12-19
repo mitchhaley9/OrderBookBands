@@ -1,4 +1,4 @@
-import { is4pm, is5pm, isFridayAt5pm, loadKalshi, loadKalshiProduct } from "./kalshi.js";
+import { is4pm, is5pm, isFridayAt5pm, loadKalshi, loadKalshiProduct, newYorkClock } from "./kalshi.js";
 import {
   loadBitcoin,
   loadEthereum,
@@ -48,9 +48,9 @@ const ASSETS = {
         aboveSeriesTicker: "KXETHD",
         rangeSeriesTicker: "KXETH",
         eventTicker,
-        matchEvent: (event) => (cadence === "weekly" ? isFridayAt5pm(event.closeTime) : true),
+        matchEvent: (event) => (cadence === "weekly" ? isFridayAt5pm(event.closeTime) : is5pm(event.closeTime)),
         missingMessage:
-          cadence === "weekly" ? "No Friday 5pm Ethereum market is open" : "No Ethereum market is open",
+          cadence === "weekly" ? "No Friday 5pm Ethereum market is open" : "No 5pm Ethereum market is open",
       }),
     optionsEnabled: () => true,
     hedge: {
@@ -146,9 +146,13 @@ async function loadBoard(eventTicker, cadence, config) {
   const price = underlying.price;
 
   const expiration = newYorkDate(kalshi.event.closeTime);
+  const clock = newYorkClock(kalshi.event.closeTime);
+  const nearOptionClose = Number(clock.hour) < 17 || (clock.hour === "17" && clock.minute === "00");
   let chain = null;
   let optionsError = null;
-  if (config.optionsEnabled(cadence)) {
+  if (config.optionsEnabled(cadence) && !nearOptionClose) {
+    optionsError = "Options expire at 4:00pm ET before this event settles";
+  } else if (config.optionsEnabled(cadence)) {
     try {
       chain = await loadOptionChain(config.optionSymbol, expiration);
     } catch (error) {
@@ -218,6 +222,7 @@ function compactAbove(market) {
   return {
     ticker: market.ticker,
     label: market.label,
+    strikeType: market.strikeType,
     floorStrike: market.floorStrike,
     yesAsk: market.yesAsk,
     noAsk: market.noAsk,
@@ -238,9 +243,9 @@ function compactRange(market) {
   };
 }
 
-export function boardFor(eventTicker, cadence = "weekly", assetId = "bitcoin") {
+export function boardFor(eventTicker, cadence, assetId = "bitcoin") {
   const config = ASSETS[assetId] ?? ASSETS.bitcoin;
-  const mode = config.cadences.includes(cadence) ? cadence : config.defaultCadence;
+  const mode = cadence && config.cadences.includes(cadence) ? cadence : config.defaultCadence;
   const key = `${config.id}:${mode}:${eventTicker || ""}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 20_000) return Promise.resolve(hit.data);

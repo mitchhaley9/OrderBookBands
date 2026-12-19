@@ -19,9 +19,14 @@ const ETHEREUM = {
   cadences: ["next", "weekly"],
   cadenceLabels: { next: "Next", weekly: "Weekly" },
   defaultCadence: "next",
+  settlementWord: "the settlement",
   forecastNote: "Used by Paid if it stays and Range boost.",
   placeholderStep: 10,
   placeholderOffset: 20,
+  forecastMin: 100,
+  forecastStep: 10,
+  sliderStep: 100,
+  sliderMinFloor: 100,
 };
 
 const SP500 = {
@@ -40,9 +45,14 @@ const SP500 = {
   cadences: ["next"],
   cadenceLabels: { next: "4pm close" },
   defaultCadence: "next",
+  settlementWord: "the 4pm close",
   forecastNote: "Used by Paid if it stays.",
   placeholderStep: 100,
   placeholderOffset: 100,
+  forecastMin: 1000,
+  forecastStep: 50,
+  sliderStep: 500,
+  sliderMinFloor: 500,
 };
 
 const NASDAQ = {
@@ -61,9 +71,14 @@ const NASDAQ = {
   cadences: ["next"],
   cadenceLabels: { next: "4pm close" },
   defaultCadence: "next",
+  settlementWord: "the 4pm close",
   forecastNote: "Used by Paid if it stays.",
   placeholderStep: 100,
   placeholderOffset: 200,
+  forecastMin: 1000,
+  forecastStep: 50,
+  sliderStep: 500,
+  sliderMinFloor: 500,
 };
 
 const routes = new Map([

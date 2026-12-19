@@ -125,6 +125,7 @@ function buildForecast() {
     {
       kind: "kalshi",
       side: "yes",
+      strikeType: yes.strikeType,
       floorStrike: yes.floorStrike,
       label: yes.label,
       ask: yes.yesAsk,
@@ -134,6 +135,7 @@ function buildForecast() {
     {
       kind: "kalshi",
       side: "no",
+      strikeType: no.strikeType,
       floorStrike: no.floorStrike,
       label: no.label,
       ask: no.noAsk,
@@ -169,8 +171,8 @@ function buildForecast() {
       worstCase: leave,
       spotPnl: stay,
       story: buckets.length
-        ? `Sized to your range. Both wing contracts pay anywhere inside it, and a range bucket pays an extra $1 per contract if ${state.cadence === "daily" ? "the 5pm settlement" : "Friday"} lands in that slice. Outside the strikes, only one wing pays.`
-        : `Sized to your range. Both contracts pay if ${state.cadence === "daily" ? "the 5pm settlement" : "Friday"} finishes inside these strikes. Outside, only one pays.`,
+        ? `Sized to your range. Both wing contracts pay anywhere inside it, and a range bucket pays an extra $1 per contract if ${config.settlementWord} lands in that slice. Outside the strikes, only one wing pays.`
+        : `Sized to your range. Both contracts pay if ${config.settlementWord} finishes inside these strikes. Outside, only one pays.`,
       metrics: [
         { label: "If it finishes in your range", value: stay },
         ...(buckets.length ? [{ label: "If it also hits a bucket", value: hit }] : []),
@@ -207,9 +209,11 @@ function sliderBounds(rows, board) {
   const maxFloor = floors.length ? Math.max(...floors) : board.btc;
   const min = Math.min(board.btc * 0.5, minFloor * 0.85);
   const max = Math.max(board.btc * 1.35, maxFloor * 1.15);
+  const step = config.sliderStep ?? 1000;
+  const minFloorValue = config.sliderMinFloor ?? 1000;
   return {
-    min: Math.max(1000, Math.floor(min / 1000) * 1000),
-    max: Math.ceil(max / 1000) * 1000,
+    min: Math.max(minFloorValue, Math.floor(min / step) * step),
+    max: Math.ceil(max / step) * step,
   };
 }
 
@@ -850,6 +854,10 @@ export function mountHedgeBoard(root, boardConfig) {
   document.querySelector(".forecast-intro .chart-note").textContent = config.forecastNote;
   $("forecast-low").setAttribute("aria-label", `Bottom of your ${config.underlyingName} range`);
   $("forecast-high").setAttribute("aria-label", `Top of your ${config.underlyingName} range`);
+  for (const id of ["forecast-low", "forecast-high"]) {
+    $(id).min = String(config.forecastMin ?? 1);
+    $(id).step = String(config.forecastStep ?? 1);
+  }
   $("title").textContent = config.title;
   $("subtitle").textContent = "Loading markets…";
   paintCadence();

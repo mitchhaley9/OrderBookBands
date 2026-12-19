@@ -2,7 +2,7 @@ import { boardFor, explainFetchError } from "../../server/board.js";
 
 export async function handler(event) {
   try {
-    const cadence = event.queryStringParameters?.cadence || "weekly";
+    const cadence = event.queryStringParameters?.cadence || undefined;
     const asset = event.queryStringParameters?.asset || "bitcoin";
     const data = await boardFor(event.queryStringParameters?.event || "", cadence, asset);
     return {
