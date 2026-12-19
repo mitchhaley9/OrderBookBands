@@ -16,7 +16,7 @@ function num(value) {
   return Number.isFinite(n) ? n : null;
 }
 
-function newYorkClock(iso) {
+export function newYorkClock(iso) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
     weekday: "short",
@@ -28,16 +28,22 @@ function newYorkClock(iso) {
   return { weekday: get("weekday"), hour: get("hour"), minute: get("minute") };
 }
 
-function is5pm(iso) {
+export function is5pm(iso) {
   if (!iso) return false;
   const clock = newYorkClock(iso);
   return clock.hour === "17" && clock.minute === "00";
 }
 
-function isFridayAt5pm(iso) {
+export function isFridayAt5pm(iso) {
   if (!iso) return false;
   const clock = newYorkClock(iso);
   return clock.weekday === "Fri" && clock.hour === "17" && clock.minute === "00";
+}
+
+export function is4pm(iso) {
+  if (!iso) return false;
+  const clock = newYorkClock(iso);
+  return clock.hour === "16" && clock.minute === "00";
 }
 
 async function listEvents(seriesTicker) {
@@ -99,34 +105,36 @@ function normalizeMarket(market) {
   };
 }
 
-export async function loadKalshi(eventTicker, cadence = "weekly") {
-  const daily = cadence === "daily";
+export async function loadKalshiProduct({
+  aboveSeriesTicker,
+  rangeSeriesTicker,
+  eventTicker,
+  matchEvent,
+  missingMessage = "No market is open",
+}) {
   const [aboveSeries, rangeSeries, aboveEvents, rangeEvents] = await Promise.all([
-    getJson(`${BASE}/series/KXBTCD`),
-    getJson(`${BASE}/series/KXBTC`),
-    listEvents("KXBTCD"),
-    listEvents("KXBTC"),
+    getJson(`${BASE}/series/${aboveSeriesTicker}`),
+    rangeSeriesTicker ? getJson(`${BASE}/series/${rangeSeriesTicker}`) : Promise.resolve(null),
+    listEvents(aboveSeriesTicker),
+    rangeSeriesTicker ? listEvents(rangeSeriesTicker) : Promise.resolve([]),
   ]);
 
   const matches = aboveEvents
     .map(normalizeEvent)
-    .filter((event) => (daily ? is5pm(event.closeTime) : isFridayAt5pm(event.closeTime)))
+    .filter((event) => matchEvent(event))
     .sort((a, b) => new Date(a.closeTime) - new Date(b.closeTime));
 
-  if (!matches.length) {
-    throw new Error(daily ? "No 5pm Bitcoin market is open" : "No Friday 5pm Bitcoin market is open");
-  }
+  if (!matches.length) throw new Error(missingMessage);
 
-  const event = eventTicker
-    ? matches.find((item) => item.ticker === eventTicker)
-    : matches[0];
-  if (!event) {
-    throw new Error(daily ? `5pm market ${eventTicker} is not open` : `Friday market ${eventTicker} is not open`);
-  }
+  const event = eventTicker ? matches.find((item) => item.ticker === eventTicker) : matches[0];
+  if (!event) throw new Error(`Market ${eventTicker} is not open`);
 
   const markets = (await listMarkets(event.ticker))
     .map(normalizeMarket)
-    .filter((market) => market.strikeType === "greater" && market.floorStrike != null);
+    .filter(
+      (market) =>
+        ["greater", "greater_or_equal"].includes(market.strikeType) && market.floorStrike != null,
+    );
 
   const rangeByClose = new Map(
     rangeEvents.map(normalizeEvent).map((item) => [new Date(item.closeTime).getTime(), item]),
@@ -141,10 +149,21 @@ export async function loadKalshi(eventTicker, cadence = "weekly") {
 
   return {
     feeMultiplier: num(aboveSeries.series?.fee_multiplier) ?? 1,
-    rangeFeeMultiplier: num(rangeSeries.series?.fee_multiplier) ?? 1,
+    rangeFeeMultiplier: num(rangeSeries?.series?.fee_multiplier) ?? num(aboveSeries.series?.fee_multiplier) ?? 1,
     events: matches,
     event,
     markets,
     rangeMarkets,
   };
+}
+
+export async function loadKalshi(eventTicker, cadence = "weekly") {
+  const daily = cadence === "daily";
+  return loadKalshiProduct({
+    aboveSeriesTicker: "KXBTCD",
+    rangeSeriesTicker: "KXBTC",
+    eventTicker,
+    matchEvent: (event) => (daily ? is5pm(event.closeTime) : isFridayAt5pm(event.closeTime)),
+    missingMessage: daily ? "No 5pm Bitcoin market is open" : "No Friday 5pm Bitcoin market is open",
+  });
 }

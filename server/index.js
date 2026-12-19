@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardFor, explainFetchError } from "./board.js";
+import { scanKalshi } from "./scanner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "..", "public");
@@ -51,9 +52,17 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/api/board") {
     try {
-      const cadence = url.searchParams.get("cadence") === "daily" ? "daily" : "weekly";
-      const data = await boardFor(url.searchParams.get("event") || "", cadence);
+      const cadence = url.searchParams.get("cadence") || "weekly";
+      const data = await boardFor(url.searchParams.get("event") || "", cadence, url.searchParams.get("asset") || "bitcoin");
       sendJson(res, 200, data);
+    } catch (error) {
+      sendJson(res, 502, { error: explainFetchError(error) });
+    }
+    return;
+  }
+  if (url.pathname === "/api/scanner") {
+    try {
+      sendJson(res, 200, await scanKalshi());
     } catch (error) {
       sendJson(res, 502, { error: explainFetchError(error) });
     }
